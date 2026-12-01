@@ -92,6 +92,12 @@ local autoCheckSerial = 0
 -- The place (an instance on a difficulty, or the open world) and the spec
 -- automation last saw: a new place is an entry, a new spec a spec change.
 local lastPlaceKey, lastSpecID
+-- Gear Follows Talents (retail): the saved talent loadout last seen active
+-- per spec ({ [specID] = configID }) and the spec at that sighting; the
+-- place where the player last picked a loadout of their own (a place check
+-- there asks before undoing it). Forward: defined by the swap logic.
+local lastActiveBySpec, settleSpecID, playerPickedPlace = {}, nil, nil
+local OnLoadoutActive, NoteActiveLoadout, QueueLoadoutSettle
 -- The open Ask Before Swap prompt's handle (ShowConfirmPopup), if any.
 local swapPrompt
 local function CloseSwapPrompt()
@@ -495,7 +501,10 @@ end
 -- context and to its Auto-Swap channel staying on.
 RequestIsCurrent = function(request)
     if not request or requests[request.kind] ~= request then return false end
-    if not (Gen("enabled") and Gen(request.kind == "gear" and "gearEnabled" or "talentEnabled")) then
+    -- A Gear Follows Talents swap runs on its own switch, whatever Auto-Swap does.
+    local channelOn = request.follow and Gen("gearFollowsTalents")
+        or Gen(request.kind == "gear" and "gearEnabled" or "talentEnabled")
+    if not (Gen("enabled") and channelOn) then
         FinishRequest(request)
         return false
     end
@@ -809,6 +818,109 @@ local function TalentMatchesSpec(stored, specID)
     return tonumber(sid) == tonumber(specID)
 end
 
+-- -----------------------------------------------------------------------------
+-- Talent loadout gear (retail): a saved talent loadout can link an Equipment
+-- Manager set, worn when that loadout becomes active (Gear Follows Talents).
+-- The links are this character's own, in the roster's "talentGear" field:
+-- { [configID] = set name }. Several loadouts (and place loadouts) naming one
+-- set share it. The decisions are ns.LoadoutRules'.
+-- -----------------------------------------------------------------------------
+
+local Rules = ns.LoadoutRules
+-- The Equipment Manager's longest set name (its edit box's limit).
+local MAX_SET_NAME = 16
+
+local function TalentGearStore(create)
+    if IS_FOREVER then return nil end
+    return EllesmereUI.CharData("talentGear", create)
+end
+
+-- Gear Follows Talents can act: on, with at least one link.
+local function GearFollowLive()
+    if IS_FOREVER or not (Gen("enabled") and Gen("gearFollowsTalents")) then return false end
+    local store = TalentGearStore(false)
+    return (store and next(store) ~= nil) and true or false
+end
+
+-- The spec a saved talent loadout belongs to, false when no spec of the class
+-- has it, or nil while a spec's list cannot be read.
+local function ConfigSpec(configID)
+    local unknown = false
+    for _, spec in ipairs(GetSpecList()) do
+        local ok, ids = pcall(C_ClassTalents.GetConfigIDsBySpecID, spec.id)
+        if not ok or type(ids) ~= "table" then
+            unknown = true
+        else
+            for i = 1, #ids do
+                if ids[i] == configID then return spec.id end
+            end
+        end
+    end
+    if unknown or #GetSpecList() == 0 then return nil end
+    return false
+end
+
+local function ConfigName(configID)
+    local ok, info = pcall(C_Traits.GetConfigInfo, configID)
+    return ok and info and info.name or nil
+end
+
+-- Drops the links of deleted talent loadouts.
+local function PruneTalentGear()
+    local store = TalentGearStore(false)
+    if not store then return end
+    Rules.PruneLinks(store, function(configID)
+        local spec = ConfigSpec(configID)
+        if spec == nil then return nil end
+        return spec ~= false
+    end)
+end
+
+-- A set name for a loadout: its name cut to the Equipment Manager's limit,
+-- with " (2)", " (3)"... while another set has it.
+local function FreeSetName(base)
+    base = strtrim(tostring(base or ""))
+    if base == "" then base = EllesmereUI.L("Loadout") end
+    local name = base:sub(1, MAX_SET_NAME)
+    local n = 1
+    while SetExists(name) do
+        n = n + 1
+        local suffix = " (" .. n .. ")"
+        name = base:sub(1, MAX_SET_NAME - #suffix) .. suffix
+    end
+    return name
+end
+
+-- Saves worn gear as a talent loadout's linked set: into the set it links,
+-- or (none linked, the link's set gone, or asNew) a new set named after the
+-- loadout, then linked. Returns true and the set name, or false and why:
+-- "combat", "noloadout" or "full".
+local function SaveGearForLoadout(configID, asNew)
+    configID = tonumber(configID)
+    if IS_FOREVER or not configID then return false, "noloadout" end
+    if InCombatLockdown() then return false, "combat" end
+    local loadoutName = ConfigName(configID)
+    if not loadoutName then return false, "noloadout" end
+    local store = TalentGearStore(true)
+    if not store then return false, "noloadout" end
+    local linked = store[configID]
+    local setID, setName = nil, nil
+    if linked and not asNew then setID, setName = GetEquipmentSetIDByName(linked) end
+    if setID then
+        C_EquipmentSet.SaveEquipmentSet(setID)
+    else
+        local maxSets = MAX_EQUIPMENT_SETS_PER_PLAYER
+        local ids = GetEquipmentSetIDs() or NO_ENTRIES
+        if maxSets and #ids >= maxSets then return false, "full" end
+        setName = FreeSetName(loadoutName)
+        local spec = ConfigSpec(configID)
+        local icon = spec and select(4, GetSpecializationInfoByID(spec)) or 134400
+        C_EquipmentSet.CreateEquipmentSet(setName, icon)
+    end
+    store[configID] = setName
+    return true, setName
+end
+
 -- Difficulty IDs that place a run in an activity. Timewalking keeps its
 -- parent instance type and Delves report as scenarios, so both are told by
 -- difficulty. A started key reports Mythic Keystone (8): the same activity as
@@ -1000,6 +1112,11 @@ local function CompleteTalentRequest(request)
     -- Loading it again here takes the no-change path and can leave a stale
     -- menu selected. Do not start another operation after confirmation.
     RequestRefresh()
+    -- The loadout is active: its linked gear follows when the place named
+    -- none (Gear Follows Talents). The gear channel is free again by now.
+    if not IS_FOREVER and request.specID and request.configID then
+        OnLoadoutActive("manager", request.specID, request.configID, request.placeGear)
+    end
 end
 
 -- final: combat started, so the load ends here whatever the evidence says.
@@ -1358,6 +1475,61 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes)
     swapPrompt = handle
 end
 
+-- Gear Follows Talents (retail): a saved talent loadout becoming active wears
+-- its linked set. by: "manager" (this module's own talent swap for a place;
+-- placeGear is the set that place names, which wins), "player" (the talent
+-- panel or anything else) or "spec" (the player changed spec). A loadout the
+-- player picked marks the place: a place check there asks before undoing it.
+OnLoadoutActive = function(by, specID, configID, placeGear)
+    if specID and configID then lastActiveBySpec[specID] = configID end
+    if by ~= "manager" then playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext()) end
+    if not GearFollowLive() or KeystoneRunning() then return end
+    local store = TalentGearStore(false)
+    local linked = store and store[configID]
+    local action = Rules.TalentGearAction({ by = by, placeGear = placeGear, linkedGear = linked, followOn = true })
+    if action ~= "equip" or not GearNeedsSwap(linked) then return end
+    local request = BeginRequest("gear", linked, ConfigName(configID) or EllesmereUI.L("talent loadout"))
+    request.follow = true
+    TryEquipSet(request)
+end
+
+-- The baseline: the loadout active now is no change.
+NoteActiveLoadout = function()
+    if IS_FOREVER then return end
+    local spec = GetCurrentSpecID()
+    if not spec then return end
+    local configID = C_ClassTalents.GetLastSelectedSavedConfigID(spec)
+    if configID then lastActiveBySpec[spec] = configID end
+    settleSpecID = spec
+end
+
+-- Once talents have settled (no load of ours in flight, no commit cast, no
+-- unsaved edits), the selected saved loadout is compared with the last one
+-- seen: a different one (opening the talent panel re-selects the same one),
+-- or any after a spec change, is active now.
+local settleQueued = false
+local function SettleLoadout()
+    settleQueued = false
+    if not GearFollowLive() then return end
+    local spec = GetCurrentSpecID()
+    if not spec then return end
+    local talent = requests.talent
+    if (talent and talent.inFlight) or CommitCastRunning() then return end
+    if HasStagedTalentChanges(C_ClassTalents.GetActiveConfigID()) == true then return end
+    local configID = C_ClassTalents.GetLastSelectedSavedConfigID(spec)
+    if not configID then return end
+    local by = (settleSpecID and settleSpecID ~= spec) and "spec" or "player"
+    local changed = by == "spec" or Rules.IsRealChange(lastActiveBySpec, spec, configID)
+    lastActiveBySpec[spec] = configID
+    settleSpecID = spec
+    if changed then OnLoadoutActive(by, spec, configID, nil) end
+end
+QueueLoadoutSettle = function()
+    if settleQueued or not GearFollowLive() then return end
+    settleQueued = true
+    C_Timer.After(0, SettleLoadout)
+end
+
 -- Riding (WoW Forever only): a gear set worn while mounted in the open world
 -- (riding trinkets and the like). It outranks the Open World default for as long as you are
 -- mounted; on dismount that default comes back, or with none assigned the set
@@ -1444,11 +1616,15 @@ local CheckAndSwap
 CheckAndSwap = function(gearOnly, confirmed)
     if not Gen("enabled") then return end
     if KeystoneRunning() then return end -- gear and talents are locked mid-key
+    local ctx = GetCurrentInstanceContext()
+    -- The player picked a loadout of their own here (Gear Follows Talents):
+    -- this check asks before undoing it, and what their pick started (its
+    -- linked gear) keeps going until they answer.
+    local pickedHere = not confirmed and playerPickedPlace ~= nil and playerPickedPlace == BuildPlaceKey(ctx)
     -- This check expresses new intent, including the absence of an assignment.
     -- Cancel an older request before resolving the new context.
-    CancelRequests()
+    if pickedHere then CloseSwapPrompt() else CancelRequests() end
 
-    local ctx = GetCurrentInstanceContext()
     local setName, gearSource, gearKey, talentStored, talentSource, talentKey
     if Gen("gearEnabled") then setName, gearSource, gearKey = GetAssignedSetForContext(ctx) end
     if Gen("talentEnabled") and not gearOnly then talentStored, talentSource, talentKey = GetAssignedTalentForContext(ctx) end
@@ -1476,12 +1652,16 @@ CheckAndSwap = function(gearOnly, confirmed)
     -- Nothing assigned here: silent (most places have nothing assigned).
     if not setName and not talentStored then return end
 
-    -- Ask Before Swap: a swap that would change something waits for a Yes,
-    -- wherever it happens.
-    if not confirmed and Gen("askBeforeSwap") then
+    -- Ask Before Swap, or a place check after the player's own pick here: a
+    -- swap that would change something waits for a Yes, wherever it happens.
+    -- After the player's pick, a swap that changes nothing does nothing.
+    if not confirmed and (pickedHere or Gen("askBeforeSwap")) then
         local gearAsk = setName and not gearAfterSwitch and GearNeedsSwap(setName) and setName or nil
         local talentAsk = TalentNeedsSwap(talentStored) and talentStored or nil
-        if gearAsk or talentAsk then
+        local mode = Rules.RecheckMode({ differs = (gearAsk or talentAsk) ~= nil,
+            playerPickedHere = pickedHere, askBeforeSwap = Gen("askBeforeSwap") })
+        if mode == "none" and pickedHere then return end
+        if mode == "ask" then
             local key = BuildAutoInstanceKey(ctx)
             local where = ctx.inInstance and ctx.name
                 or ActivityLabel((setName and gearKey == "riding") and "riding" or "world")
@@ -1501,6 +1681,9 @@ CheckAndSwap = function(gearOnly, confirmed)
         local request = BeginRequest("talent", StoreTalentLoadout(NormalizeTalentStored(talentStored)),
             SourceLabel(ctx, talentSource, talentKey))
         request.confirmed = confirmed
+        -- The place's own set, which outranks the loadout's linked gear once
+        -- the talents land (nil: the link's set follows).
+        request.placeGear = setName
         TryLoadTalentLoadout(request)
     end
 end
@@ -1532,6 +1715,7 @@ local function HandlePossibleInstanceEntry()
     local place = BuildPlaceKey(GetCurrentInstanceContext())
     if place == lastPlaceKey then return end
     lastPlaceKey = place
+    playerPickedPlace = nil -- a new place: the player's pick no longer holds
     lastSpecID = GetCurrentSpecID()
     ownSwitch = nil
     -- Switched off, nothing runs.
@@ -1692,109 +1876,6 @@ local function TalentMissing(stored)
 end
 
 -- -----------------------------------------------------------------------------
--- Talent loadout gear (retail): a saved talent loadout can link an Equipment
--- Manager set, worn when that loadout becomes active (Gear Follows Talents).
--- The links are this character's own, in the roster's "talentGear" field:
--- { [configID] = set name }. Several loadouts (and place loadouts) naming one
--- set share it. The decisions are ns.LoadoutRules'.
--- -----------------------------------------------------------------------------
-
-local Rules = ns.LoadoutRules
--- The Equipment Manager's longest set name (its edit box's limit).
-local MAX_SET_NAME = 16
-
-local function TalentGearStore(create)
-    if IS_FOREVER then return nil end
-    return EllesmereUI.CharData("talentGear", create)
-end
-
--- Gear Follows Talents can act: on, with at least one link.
-local function GearFollowLive()
-    if IS_FOREVER or not (Gen("enabled") and Gen("gearFollowsTalents")) then return false end
-    local store = TalentGearStore(false)
-    return (store and next(store) ~= nil) and true or false
-end
-
--- The spec a saved talent loadout belongs to, false when no spec of the class
--- has it, or nil while a spec's list cannot be read.
-local function ConfigSpec(configID)
-    local unknown = false
-    for _, spec in ipairs(GetSpecList()) do
-        local ok, ids = pcall(C_ClassTalents.GetConfigIDsBySpecID, spec.id)
-        if not ok or type(ids) ~= "table" then
-            unknown = true
-        else
-            for i = 1, #ids do
-                if ids[i] == configID then return spec.id end
-            end
-        end
-    end
-    if unknown or #GetSpecList() == 0 then return nil end
-    return false
-end
-
-local function ConfigName(configID)
-    local ok, info = pcall(C_Traits.GetConfigInfo, configID)
-    return ok and info and info.name or nil
-end
-
--- Drops the links of deleted talent loadouts.
-local function PruneTalentGear()
-    local store = TalentGearStore(false)
-    if not store then return end
-    Rules.PruneLinks(store, function(configID)
-        local spec = ConfigSpec(configID)
-        if spec == nil then return nil end
-        return spec ~= false
-    end)
-end
-
--- A set name for a loadout: its name cut to the Equipment Manager's limit,
--- with " (2)", " (3)"... while another set has it.
-local function FreeSetName(base)
-    base = strtrim(tostring(base or ""))
-    if base == "" then base = EllesmereUI.L("Loadout") end
-    local name = base:sub(1, MAX_SET_NAME)
-    local n = 1
-    while SetExists(name) do
-        n = n + 1
-        local suffix = " (" .. n .. ")"
-        name = base:sub(1, MAX_SET_NAME - #suffix) .. suffix
-    end
-    return name
-end
-
--- Saves worn gear as a talent loadout's linked set: into the set it links,
--- or (none linked, the link's set gone, or asNew) a new set named after the
--- loadout, then linked. Returns true and the set name, or false and why:
--- "combat", "noloadout" or "full".
-local function SaveGearForLoadout(configID, asNew)
-    configID = tonumber(configID)
-    if IS_FOREVER or not configID then return false, "noloadout" end
-    if InCombatLockdown() then return false, "combat" end
-    local loadoutName = ConfigName(configID)
-    if not loadoutName then return false, "noloadout" end
-    local store = TalentGearStore(true)
-    if not store then return false, "noloadout" end
-    local linked = store[configID]
-    local setID, setName = nil, nil
-    if linked and not asNew then setID, setName = GetEquipmentSetIDByName(linked) end
-    if setID then
-        C_EquipmentSet.SaveEquipmentSet(setID)
-    else
-        local maxSets = MAX_EQUIPMENT_SETS_PER_PLAYER
-        local ids = GetEquipmentSetIDs() or NO_ENTRIES
-        if maxSets and #ids >= maxSets then return false, "full" end
-        setName = FreeSetName(loadoutName)
-        local spec = ConfigSpec(configID)
-        local icon = spec and select(4, GetSpecializationInfoByID(spec)) or 134400
-        C_EquipmentSet.CreateEquipmentSet(setName, icon)
-    end
-    store[configID] = setName
-    return true, setName
-end
-
--- -----------------------------------------------------------------------------
 -- Events
 -- -----------------------------------------------------------------------------
 
@@ -1836,6 +1917,9 @@ end
 -- (entering an arena, for one): only a new spec ID counts, so a spec event
 -- that lands before the zone events of an entry never swallows the entry.
 local function OnSpecChanged()
+    -- Gear Follows Talents keeps its own spec sighting; queued first, so it
+    -- lands before a re-swap's check (which then asks before undoing it).
+    QueueLoadoutSettle()
     local specID = GetCurrentSpecID()
     if specID == lastSpecID then return end
     local known = lastSpecID ~= nil
@@ -1929,6 +2013,11 @@ end
 local function OnCastEvent(event, unit, castGUID, spellID)
     TalentCastEvent(event, unit, castGUID, spellID)
     if event == "UNIT_SPELLCAST_STOP" then ResumeRequests("availability") end
+    -- A talent commit cast ended: the loadout it applied may be active now.
+    if (event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_SUCCEEDED") and not issecretvalue(spellID)
+        and spellID == Constants.TraitConsts.COMMIT_COMBAT_TRAIT_CONFIG_CHANGES_SPELL_ID then
+        QueueLoadoutSettle()
+    end
 end
 for i = 1, #TALENT_CAST_EVENTS do EVENT_HANDLERS[TALENT_CAST_EVENTS[i]] = OnCastEvent end
 
@@ -1958,6 +2047,7 @@ end
 
 local function OnTalentCatalog(event, configID)
     if event == "TRAIT_CONFIG_DELETED" or event == "TRAIT_CONFIG_LIST_UPDATED" then PruneTalentGear() end
+    QueueLoadoutSettle()
     local request = requests.talent
     if request then
         if event == "TRAIT_CONFIG_UPDATED" and request.inFlight then
@@ -2008,12 +2098,15 @@ UpdateRequestEvents = function()
     SetEventState("ZONE_CHANGED_NEW_AREA", context)
     SetEventState("CHALLENGE_MODE_START", context)
     SetEventState("PLAYER_MOUNT_DISPLAY_CHANGED", RidingWatchWanted())
-    SetEventState("PLAYER_SPECIALIZATION_CHANGED", specWatch, true)
+    -- Gear Follows Talents: the spec, the talent catalog and the commit
+    -- cast's end, while it can act (GearFollowLive).
+    local follow = GearFollowLive()
+    SetEventState("PLAYER_SPECIALIZATION_CHANGED", specWatch or follow, true)
     -- Catalogs: a request on that channel, or the open page.
     SetEventState("EQUIPMENT_SETS_CHANGED", gear or pageShown)
     for i = 1, #TALENT_CATALOG_EVENTS do
         local event = TALENT_CATALOG_EVENTS[i]
-        SetEventState(event, talent or pageShown or (FOREVER_GROUP_EVENTS[event] and specWatch))
+        SetEventState(event, talent or pageShown or follow or (FOREVER_GROUP_EVENTS[event] and specWatch))
     end
     -- Gear: while a swap is verified, or waits on the catalog or availability.
     local gearWait = gear and (gear.verifying or gear.waitReason == "catalog" or gear.waitReason == "availability")
@@ -2032,7 +2125,8 @@ UpdateRequestEvents = function()
     local availability = (gear and gear.waitReason == "availability") or (talent and talent.waitReason == "availability")
     for i = 1, #TALENT_CAST_EVENTS do
         local event = TALENT_CAST_EVENTS[i]
-        SetEventState(event, inFlight or (availability and event == "UNIT_SPELLCAST_STOP"), true)
+        SetEventState(event, inFlight or (availability and event == "UNIT_SPELLCAST_STOP")
+            or (follow and (event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_SUCCEEDED")), true)
     end
     SetEventState("UNIT_SPELLCAST_CHANNEL_STOP", availability, true)
     SetEventState("PLAYER_STOPPED_MOVING", availability)
@@ -2209,6 +2303,7 @@ function API.SetTalentGear(configID, setName)
     local store = TalentGearStore(setName ~= nil)
     if not store then return setName == nil end
     store[configID] = setName
+    NoteActiveLoadout()
     Edited()
     return true
 end
@@ -2227,6 +2322,7 @@ function API.SaveGearForLoadout(configID, asNew)
 end
 function API.SetGearFollowsTalents(value)
     SetGen("gearFollowsTalents", value and true or false)
+    NoteActiveLoadout()
     UpdateRequestEvents()
     RequestRefresh()
 end
@@ -2236,6 +2332,7 @@ function API.SetEnabled(value)
     CancelRequests()
     SetGen("enabled", value and true or false)
     NoteCurrentPlace()
+    NoteActiveLoadout()
     UpdateRequestEvents()
     RequestRefresh()
 end
@@ -2309,6 +2406,8 @@ local function Init()
         SetGen("gearEnabled", true)
         SetGen("talentEnabled", true)
     end
+    PruneTalentGear()
+    NoteActiveLoadout()
     UpdateRequestEvents()
 end
 EVENT_HANDLERS.PLAYER_LOGIN = function()
