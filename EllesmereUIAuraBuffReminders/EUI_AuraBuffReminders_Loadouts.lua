@@ -2318,6 +2318,25 @@ end
 function API.TalentGearLinks()
     return TalentGearStore(false) or NO_ENTRIES
 end
+-- A spec's saved talent loadouts, { configID, name } by name (retail).
+function API.ListTalentLoadoutsForSpec(specID)
+    local list = {}
+    if IS_FOREVER or not specID then return list end
+    local ok, ids = pcall(C_ClassTalents.GetConfigIDsBySpecID, specID)
+    if not ok or type(ids) ~= "table" then return list end
+    for _, configID in ipairs(ids) do
+        local name = ConfigName(configID)
+        if name then list[#list + 1] = { configID = configID, name = name } end
+    end
+    table.sort(list, ByNameLowerAsc)
+    return list
+end
+-- A spec's selected saved talent loadout, or nil.
+function API.ActiveTalentConfig(specID)
+    if IS_FOREVER or not specID then return nil end
+    local ok, configID = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, specID)
+    return ok and configID or nil
+end
 -- How many others (talent loadouts and place loadouts) use a set.
 function API.SetUsers(setName, exceptConfigID)
     return Rules.SetUsers(TalentGearStore(false) or NO_ENTRIES, API.Buckets(), setName, tonumber(exceptConfigID))

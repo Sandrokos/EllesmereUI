@@ -533,6 +533,17 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
           setValue = function(v) DB().announce = v and true or false end }
     ); y = y - h
 
+    -- Retail: a talent loadout's linked gear set goes on when it becomes active.
+    if not FOREVER then
+        _, h = W:DualRow(parent, y,
+            { type = "toggle", text = "Gear Follows Talents",
+              tooltip = "Equip a talent loadout's linked gear set when it becomes active.",
+              getValue = function() return DB().gearFollowsTalents and true or false end,
+              setValue = function(v) LM.SetGearFollowsTalents(v) end },
+            nil
+        ); y = y - h
+    end
+
     -- The add row and the cards are frames of their own: the search pre-build
     -- indexes the rows above, never these.
     if EllesmereUI._prebuilding then
@@ -791,6 +802,124 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
                 })
             end })
         CardClassTitle(tile, class)
+    end
+
+    ---------------------------------------------------------------------------
+    --  Talent loadout gear (retail): one card per spec listing its saved
+    --  talent loadouts, each with the gear set it wears when it becomes
+    --  active (Gear Follows Talents), a picker for it and Save Gear
+    ---------------------------------------------------------------------------
+    if not FOREVER then
+        _, h = W:Spacer(parent, y, 15); y = y - h
+        _, h = W:SectionHeader(parent, "TALENT LOADOUT GEAR", y); y = y - h
+        local GEAR_DD_W = 200
+
+        -- The link's state: its set, "Shared with N", or none / missing.
+        local function LinkStatus(configID)
+            local set = LM.GetTalentGear(configID)
+            if not set then return Grey(EllesmereUI.L("No gear linked")) end
+            if LM.GearMissing(set) then return Red(set .. " (" .. EllesmereUI.L("missing") .. ")") end
+            local others = LM.SetUsers(set, configID)
+            if others > 0 then return set .. "  " .. Grey(EllesmereUI.Lf("Shared with %d", others)) end
+            return set
+        end
+
+        local function BuildTalentGearRow(lo, cy, shade, active)
+            local row = CardRow(parent, cy, ROW_H, shade)
+            local icon = row:CreateTexture(nil, "ARTWORK")
+            icon:SetSize(26, 26)
+            icon:SetPoint("LEFT", row, "LEFT", SIDE_PAD, 0)
+            icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+            local save = EllesmereUI.BuildInlineButton(row, "Save Gear", function()
+                LM.PromptSaveGear(lo.configID)
+            end, { width = 90, tip = "Save what you wear as this loadout's gear set." })
+
+            local values, order, update, attach = LivePicker(
+                DIM .. EllesmereUI.L("No Gear Set") .. "|r", GearEntries,
+                { icon = function(key)
+                      local gi = gearIcons[key]
+                      if gi then return gi, 0.08, 0.92, 0.08, 0.92 end
+                  end })
+            EllesmereUI.RegisterWidgetRefresh(update)
+            local dd = EllesmereUI.BuildDropdownControl(row, GEAR_DD_W, row:GetFrameLevel() + 2, values, order,
+                function()
+                    local set = LM.GetTalentGear(lo.configID)
+                    if set and values[set] ~= nil then return set end
+                    return NONE
+                end,
+                function(v)
+                    LM.SetTalentGear(lo.configID, v ~= NONE and v or nil)
+                    Refresh()
+                end)
+            PP.Size(dd, GEAR_DD_W, 30)
+            PP.Point(dd, "RIGHT", save, "LEFT", -10, 0)
+            dd._ttText = "The gear set this talent loadout wears when it becomes active."
+            attach(dd)
+
+            local nameFS = row:CreateFontString(nil, "OVERLAY")
+            nameFS:SetFont(fontPath, 14, outline)
+            nameFS:SetTextColor(1, 1, 1, 1)
+            nameFS:SetJustifyH("LEFT")
+            nameFS:SetWordWrap(false)
+            nameFS:SetMaxLines(1)
+            nameFS:SetPoint("BOTTOMLEFT", row, "LEFT", SIDE_PAD + 26 + 10, 1)
+            nameFS:SetPoint("RIGHT", dd, "LEFT", -12, 0)
+            nameFS:SetText(lo.name .. (active and ("  " .. Grey(EllesmereUI.L("(active)"))) or ""))
+
+            local linkFS = row:CreateFontString(nil, "OVERLAY")
+            linkFS:SetFont(fontPath, 12, outline)
+            linkFS:SetTextColor(0.6, 0.6, 0.6, 1)
+            linkFS:SetJustifyH("LEFT")
+            linkFS:SetWordWrap(false)
+            linkFS:SetMaxLines(1)
+            linkFS:SetPoint("TOPLEFT", row, "LEFT", SIDE_PAD + 26 + 10, -3)
+            linkFS:SetPoint("RIGHT", dd, "LEFT", -12, 0)
+
+            -- The link, its icon and the picker's label follow the game
+            -- (a set saved, renamed or deleted) without a rebuild.
+            local function Paint()
+                local set = LM.GetTalentGear(lo.configID)
+                icon:SetTexture((set and gearIcons[set]) or 134400)
+                linkFS:SetText(LinkStatus(lo.configID))
+                dd._refreshLabel()
+            end
+            Paint()
+            EllesmereUI.RegisterWidgetRefresh(Paint)
+            return ROW_H
+        end
+
+        for _, spec in ipairs(LM.GetSpecList()) do
+            local specID = spec.id
+            local key = "tg:" .. specID
+            if cardOpen[key] == nil and specID == current then cardOpen[key] = true end
+            local loadouts = LM.ListTalentLoadoutsForSpec(specID)
+            local active = LM.ActiveTalentConfig(specID)
+            local _, specName, _, icon, _, classFile, className = GetSpecializationInfoByID(specID)
+            local class = classFile or playerClass
+            local tile = { key = key,
+                display = (specName and className) and (specName .. " " .. className) or tostring(spec.name),
+                desc = EllesmereUI.L("Talent Loadouts") .. ": " .. #loadouts,
+                buildContent = function(_, cy)
+                    if #loadouts == 0 then
+                        local row = CardRow(parent, cy, ROW_H, false)
+                        local emptyFS = row:CreateFontString(nil, "OVERLAY")
+                        emptyFS:SetFont(fontPath, 13, outline)
+                        emptyFS:SetTextColor(0.5, 0.5, 0.5, 1)
+                        emptyFS:SetPoint("CENTER")
+                        emptyFS:SetText(EllesmereUI.L("No saved talent loadouts."))
+                        return cy - ROW_H
+                    end
+                    for i, lo in ipairs(loadouts) do
+                        cy = cy - BuildTalentGearRow(lo, cy, i % 2 == 0, lo.configID == active)
+                    end
+                    return cy
+                end }
+            y = EllesmereUI.BuildModuleCard(parent, y, W, tile, {
+                enabled = true, expanded = cardOpen, descW = 440, noSearch = true,
+                glyph = function(hdr) CardGlyph(hdr, icon, class) end })
+            CardClassTitle(tile, class)
+        end
     end
 
     _, h = W:Spacer(parent, y, 20); y = y - h
