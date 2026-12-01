@@ -29,6 +29,7 @@ EllesmereUIABR_BeaconMPlus.lua
 EllesmereUIABR_TalentReminders.lua
 
 # Loadout Manager (its own switch, both clients; after Talent Reminders, whose zone list names the season's raid)
+EUI_AuraBuffReminders_LoadoutRules.lua
 EUI_AuraBuffReminders_Loadouts.lua
 
 # Options
