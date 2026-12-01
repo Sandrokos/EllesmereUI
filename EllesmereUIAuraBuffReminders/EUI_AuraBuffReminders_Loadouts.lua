@@ -97,6 +97,9 @@ local lastPlaceKey, lastSpecID
 -- place where the player last picked a loadout of their own (a place check
 -- there asks before undoing it). Forward: defined by the swap logic.
 local lastActiveBySpec, settleSpecID, playerPickedPlace = {}, nil, nil
+-- The talent load this module started last ({ specID, configID, placeGear }),
+-- so a load that lands after its request ended still reads as ours.
+local managerLoad
 local OnLoadoutActive, NoteActiveLoadout, QueueLoadoutSettle
 -- The open Ask Before Swap prompt's handle (ShowConfirmPopup), if any.
 local swapPrompt
@@ -866,27 +869,31 @@ local function ConfigName(configID)
 end
 
 -- Drops the links of deleted talent loadouts.
+-- A loadout counts as gone only once every spec's list has loaded (an empty
+-- list is a catalog still loading, as at login): see Rules.ConfigLiveness.
 local function PruneTalentGear()
     local store = TalentGearStore(false)
-    if not store then return end
-    Rules.PruneLinks(store, function(configID)
-        local spec = ConfigSpec(configID)
-        if spec == nil then return nil end
-        return spec ~= false
-    end)
+    if not store or not next(store) then return end
+    local lists = {}
+    for _, spec in ipairs(GetSpecList()) do
+        local ok, ids = pcall(C_ClassTalents.GetConfigIDsBySpecID, spec.id)
+        lists[#lists + 1] = { ok = ok, ids = ids }
+    end
+    Rules.PruneLinks(store, function(configID) return Rules.ConfigLiveness(configID, lists) end)
 end
 
--- A set name for a loadout: its name cut to the Equipment Manager's limit,
+-- A set name for a loadout: its name cut to the Equipment Manager's limit
+-- (in characters, never inside one),
 -- with " (2)", " (3)"... while another set has it.
 local function FreeSetName(base)
     base = strtrim(tostring(base or ""))
     if base == "" then base = EllesmereUI.L("Loadout") end
-    local name = base:sub(1, MAX_SET_NAME)
+    local name = Rules.TruncateUTF8(base, MAX_SET_NAME)
     local n = 1
     while SetExists(name) do
         n = n + 1
         local suffix = " (" .. n .. ")"
-        name = base:sub(1, MAX_SET_NAME - #suffix) .. suffix
+        name = Rules.TruncateUTF8(base, MAX_SET_NAME - #suffix) .. suffix
     end
     return name
 end
@@ -1116,6 +1123,7 @@ local function CompleteTalentRequest(request)
     -- none (Gear Follows Talents). The gear channel is free again by now.
     if not IS_FOREVER and request.specID and request.configID then
         OnLoadoutActive("manager", request.specID, request.configID, request.placeGear)
+        managerLoad = nil
     end
 end
 
@@ -1369,6 +1377,7 @@ TryLoadTalentLoadout = function(request)
     request.commitSignal, request.commitCastGUID, request.commitFailed = nil, nil, nil
     request.commitCastSucceeded, request.updatedAfterCast, request.casting = nil, nil, nil
     UpdateRequestEvents()
+    managerLoad = { specID = loadout.specID, configID = loadout.configID, placeGear = request.placeGear }
     local okLoad = pcall(C_ClassTalents.SwitchToLoadoutByName, loadout.name)
     -- This command has no load-result return. Confirm through native events
     -- and applied-node evidence, never merely because the call returned.
@@ -1498,8 +1507,8 @@ NoteActiveLoadout = function()
     if IS_FOREVER then return end
     local spec = GetCurrentSpecID()
     if not spec then return end
-    local configID = C_ClassTalents.GetLastSelectedSavedConfigID(spec)
-    if configID then lastActiveBySpec[spec] = configID end
+    local ok, configID = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, spec)
+    if ok and configID then lastActiveBySpec[spec] = configID end
     settleSpecID = spec
 end
 
@@ -1516,13 +1525,26 @@ local function SettleLoadout()
     local talent = requests.talent
     if (talent and talent.inFlight) or CommitCastRunning() then return end
     if HasStagedTalentChanges(C_ClassTalents.GetActiveConfigID()) == true then return end
-    local configID = C_ClassTalents.GetLastSelectedSavedConfigID(spec)
-    if not configID then return end
-    local by = (settleSpecID and settleSpecID ~= spec) and "spec" or "player"
-    local changed = by == "spec" or Rules.IsRealChange(lastActiveBySpec, spec, configID)
+    local okSel, configID = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, spec)
+    if not okSel or not configID then return end
+    local specChanged = settleSpecID ~= nil and settleSpecID ~= spec
+    if not specChanged and not Rules.IsRealChange(lastActiveBySpec, spec, configID) then
+        lastActiveBySpec[spec] = configID
+        settleSpecID = spec
+        return
+    end
+    -- LastSelected moves before the commit lands, and stays moved when it
+    -- fails: the loadout counts as active only once its talents are the
+    -- active build (unknown or not yet: the next talent event looks again).
+    local landed = Rules.LoadoutLanded(GetTalentSelection(configID), GetTalentSelection(C_ClassTalents.GetActiveConfigID()))
+    if landed ~= true then return end
+    local own = managerLoad and managerLoad.specID == spec and managerLoad or nil
+    local by = Rules.ChangeSource({ specChanged = specChanged, configID = configID,
+        managerConfigID = own and own.configID or nil })
     lastActiveBySpec[spec] = configID
     settleSpecID = spec
-    if changed then OnLoadoutActive(by, spec, configID, nil) end
+    if by == "manager" then managerLoad = nil end
+    OnLoadoutActive(by, spec, configID, by == "manager" and own.placeGear or nil)
 end
 QueueLoadoutSettle = function()
     if settleQueued or not GearFollowLive() then return end
@@ -1682,8 +1704,9 @@ CheckAndSwap = function(gearOnly, confirmed)
             SourceLabel(ctx, talentSource, talentKey))
         request.confirmed = confirmed
         -- The place's own set, which outranks the loadout's linked gear once
-        -- the talents land (nil: the link's set follows).
-        request.placeGear = setName
+        -- the talents land (nil: the link's set follows), also while
+        -- Auto-Swap leaves gear alone.
+        request.placeGear = setName or (not IS_FOREVER and (GetAssignedSetForContext(ctx))) or nil
         TryLoadTalentLoadout(request)
     end
 end
@@ -1716,6 +1739,7 @@ local function HandlePossibleInstanceEntry()
     if place == lastPlaceKey then return end
     lastPlaceKey = place
     playerPickedPlace = nil -- a new place: the player's pick no longer holds
+    managerLoad = nil
     lastSpecID = GetCurrentSpecID()
     ownSwitch = nil
     -- Switched off, nothing runs.
@@ -1918,7 +1942,12 @@ end
 -- that lands before the zone events of an entry never swallows the entry.
 local function OnSpecChanged()
     -- Gear Follows Talents keeps its own spec sighting; queued first, so it
-    -- lands before a re-swap's check (which then asks before undoing it).
+    -- lands before a re-swap's check. A spec change of the player's marks the
+    -- place now, so that check asks before undoing it even while the new
+    -- spec's loadout is still settling.
+    if GearFollowLive() and settleSpecID and GetCurrentSpecID() ~= settleSpecID then
+        playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext())
+    end
     QueueLoadoutSettle()
     local specID = GetCurrentSpecID()
     if specID == lastSpecID then return end
@@ -2046,7 +2075,14 @@ EVENT_HANDLERS.EQUIPMENT_SETS_CHANGED = function()
 end
 
 local function OnTalentCatalog(event, configID)
-    if event == "TRAIT_CONFIG_DELETED" or event == "TRAIT_CONFIG_LIST_UPDATED" then PruneTalentGear() end
+    -- A deleted loadout's gear link goes with it; the list's reload sweeps
+    -- any the game deleted while the event was not heard.
+    if event == "TRAIT_CONFIG_DELETED" and not issecretvalue(configID) then
+        local store = TalentGearStore(false)
+        if store and configID then store[configID] = nil end
+    elseif event == "TRAIT_CONFIG_LIST_UPDATED" then
+        PruneTalentGear()
+    end
     QueueLoadoutSettle()
     local request = requests.talent
     if request then
@@ -2432,7 +2468,6 @@ local function Init()
         SetGen("gearEnabled", true)
         SetGen("talentEnabled", true)
     end
-    PruneTalentGear()
     NoteActiveLoadout()
     UpdateRequestEvents()
 end

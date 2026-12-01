@@ -74,5 +74,55 @@ function R.PruneLinks(talentGear, isLive)
     return #dead
 end
 
+-- Whether a saved talent loadout still exists, from every spec's list of
+-- them: lists = { { ok = read without error, ids = { configID, ... } }, ... }.
+-- true when one holds it; false only when every list was read, none is
+-- empty (an empty list is a catalog not loaded yet) and none holds it; else
+-- nil (cannot tell).
+function R.ConfigLiveness(configID, lists)
+    local complete = #lists > 0
+    for i = 1, #lists do
+        local list = lists[i]
+        local ids = list.ok and type(list.ids) == "table" and list.ids or nil
+        if not ids or #ids == 0 then
+            complete = false
+        else
+            for j = 1, #ids do
+                if ids[j] == configID then return true end
+            end
+        end
+    end
+    if complete then return false end
+    return nil
+end
+
+-- Whether a loadout's talents are the active build, from both talent
+-- selections (comparable values): nil while either is unknown.
+function R.LoadoutLanded(target, active)
+    if target == nil or active == nil then return nil end
+    return target == active
+end
+
+-- Who made a loadout active: "manager" when it is the one this module loaded
+-- last (managerConfigID), else "spec" after a spec change, else "player".
+function R.ChangeSource(o)
+    if o.managerConfigID ~= nil and o.managerConfigID == o.configID then return "manager" end
+    if o.specChanged then return "spec" end
+    return "player"
+end
+
+-- s cut to maxChars UTF-8 characters, never inside one.
+function R.TruncateUTF8(s, maxChars)
+    local i, chars, len = 1, 0, #s
+    while i <= len do
+        if chars == maxChars then return s:sub(1, i - 1) end
+        local b = s:byte(i)
+        local size = (b >= 240 and 4) or (b >= 224 and 3) or (b >= 192 and 2) or 1
+        i = i + size
+        chars = chars + 1
+    end
+    return s
+end
+
 if ns then ns.LoadoutRules = R end
 return R
