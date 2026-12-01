@@ -44,6 +44,7 @@ local GENERAL_DEFAULTS = {
     specSwap = true,     -- re-run swaps when your specialization changes inside an instance
     specWarning = true,  -- the DON'T MOVE panel while a talent loadout loads
     askBeforeSwap = false, -- a Yes / No prompt before every automatic swap (the Auto-Swap dropdown)
+    gearFollowsTalents = true, -- a talent loadout becoming active equips its linked gear set (retail)
 }
 
 -- The Auto-Swap dropdown is a view over three of them: { gearEnabled,
@@ -1691,6 +1692,109 @@ local function TalentMissing(stored)
 end
 
 -- -----------------------------------------------------------------------------
+-- Talent loadout gear (retail): a saved talent loadout can link an Equipment
+-- Manager set, worn when that loadout becomes active (Gear Follows Talents).
+-- The links are this character's own, in the roster's "talentGear" field:
+-- { [configID] = set name }. Several loadouts (and place loadouts) naming one
+-- set share it. The decisions are ns.LoadoutRules'.
+-- -----------------------------------------------------------------------------
+
+local Rules = ns.LoadoutRules
+-- The Equipment Manager's longest set name (its edit box's limit).
+local MAX_SET_NAME = 16
+
+local function TalentGearStore(create)
+    if IS_FOREVER then return nil end
+    return EllesmereUI.CharData("talentGear", create)
+end
+
+-- Gear Follows Talents can act: on, with at least one link.
+local function GearFollowLive()
+    if IS_FOREVER or not (Gen("enabled") and Gen("gearFollowsTalents")) then return false end
+    local store = TalentGearStore(false)
+    return (store and next(store) ~= nil) and true or false
+end
+
+-- The spec a saved talent loadout belongs to, false when no spec of the class
+-- has it, or nil while a spec's list cannot be read.
+local function ConfigSpec(configID)
+    local unknown = false
+    for _, spec in ipairs(GetSpecList()) do
+        local ok, ids = pcall(C_ClassTalents.GetConfigIDsBySpecID, spec.id)
+        if not ok or type(ids) ~= "table" then
+            unknown = true
+        else
+            for i = 1, #ids do
+                if ids[i] == configID then return spec.id end
+            end
+        end
+    end
+    if unknown or #GetSpecList() == 0 then return nil end
+    return false
+end
+
+local function ConfigName(configID)
+    local ok, info = pcall(C_Traits.GetConfigInfo, configID)
+    return ok and info and info.name or nil
+end
+
+-- Drops the links of deleted talent loadouts.
+local function PruneTalentGear()
+    local store = TalentGearStore(false)
+    if not store then return end
+    Rules.PruneLinks(store, function(configID)
+        local spec = ConfigSpec(configID)
+        if spec == nil then return nil end
+        return spec ~= false
+    end)
+end
+
+-- A set name for a loadout: its name cut to the Equipment Manager's limit,
+-- with " (2)", " (3)"... while another set has it.
+local function FreeSetName(base)
+    base = strtrim(tostring(base or ""))
+    if base == "" then base = EllesmereUI.L("Loadout") end
+    local name = base:sub(1, MAX_SET_NAME)
+    local n = 1
+    while SetExists(name) do
+        n = n + 1
+        local suffix = " (" .. n .. ")"
+        name = base:sub(1, MAX_SET_NAME - #suffix) .. suffix
+    end
+    return name
+end
+
+-- Saves worn gear as a talent loadout's linked set: into the set it links,
+-- or (none linked, the link's set gone, or asNew) a new set named after the
+-- loadout, then linked. Returns true and the set name, or false and why:
+-- "combat", "noloadout" or "full".
+local function SaveGearForLoadout(configID, asNew)
+    configID = tonumber(configID)
+    if IS_FOREVER or not configID then return false, "noloadout" end
+    if InCombatLockdown() then return false, "combat" end
+    local loadoutName = ConfigName(configID)
+    if not loadoutName then return false, "noloadout" end
+    local store = TalentGearStore(true)
+    if not store then return false, "noloadout" end
+    local linked = store[configID]
+    local setID, setName = nil, nil
+    if linked and not asNew then setID, setName = GetEquipmentSetIDByName(linked) end
+    if setID then
+        C_EquipmentSet.SaveEquipmentSet(setID)
+    else
+        local maxSets = MAX_EQUIPMENT_SETS_PER_PLAYER
+        local ids = GetEquipmentSetIDs() or NO_ENTRIES
+        if maxSets and #ids >= maxSets then return false, "full" end
+        setName = FreeSetName(loadoutName)
+        local spec = ConfigSpec(configID)
+        local icon = spec and select(4, GetSpecializationInfoByID(spec)) or 134400
+        C_EquipmentSet.CreateEquipmentSet(setName, icon)
+    end
+    store[configID] = setName
+    return true, setName
+end
+
+-- -----------------------------------------------------------------------------
 -- Events
 -- -----------------------------------------------------------------------------
 
@@ -1853,6 +1957,7 @@ EVENT_HANDLERS.EQUIPMENT_SETS_CHANGED = function()
 end
 
 local function OnTalentCatalog(event, configID)
+    if event == "TRAIT_CONFIG_DELETED" or event == "TRAIT_CONFIG_LIST_UPDATED" then PruneTalentGear() end
     local request = requests.talent
     if request then
         if event == "TRAIT_CONFIG_UPDATED" and request.inFlight then
@@ -2092,6 +2197,40 @@ function API.ClearBucket(key)
     return ok
 end
 
+-- Talent loadout gear (retail; nil or false on WoW Forever).
+function API.GetTalentGear(configID)
+    local store = TalentGearStore(false)
+    return store and store[tonumber(configID)] or nil
+end
+-- Links a set to a talent loadout (nil unlinks).
+function API.SetTalentGear(configID, setName)
+    configID = tonumber(configID)
+    if not configID then return false end
+    local store = TalentGearStore(setName ~= nil)
+    if not store then return setName == nil end
+    store[configID] = setName
+    Edited()
+    return true
+end
+-- Every link, read only: { [configID] = set name }.
+function API.TalentGearLinks()
+    return TalentGearStore(false) or NO_ENTRIES
+end
+-- How many others (talent loadouts and place loadouts) use a set.
+function API.SetUsers(setName, exceptConfigID)
+    return Rules.SetUsers(TalentGearStore(false) or NO_ENTRIES, API.Buckets(), setName, tonumber(exceptConfigID))
+end
+function API.SaveGearForLoadout(configID, asNew)
+    local ok, result = SaveGearForLoadout(configID, asNew)
+    if ok then Edited() end
+    return ok, result
+end
+function API.SetGearFollowsTalents(value)
+    SetGen("gearFollowsTalents", value and true or false)
+    UpdateRequestEvents()
+    RequestRefresh()
+end
+
 -- The master switch also decides which events are registered: route through here.
 function API.SetEnabled(value)
     CancelRequests()
@@ -2151,7 +2290,10 @@ function API.ResetAll()
     CancelRequests()
     EllesmereUIDB.loadoutManager = nil
     local guid = EllesmereUI.CharGUID()
-    if guid then EllesmereUI.ForgetCharField(guid, "loadouts") end
+    if guid then
+        EllesmereUI.ForgetCharField(guid, "loadouts")
+        EllesmereUI.ForgetCharField(guid, "talentGear")
+    end
     NoteCurrentPlace()
     UpdateRequestEvents()
     RequestRefresh()
