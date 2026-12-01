@@ -2152,7 +2152,14 @@ local function OpenSettingsPage()
     end)
 end
 SLASH_EUILOADOUTMANAGER1 = "/elm"
-SlashCmdList.EUILOADOUTMANAGER = function() C_Timer.After(0, OpenSettingsPage) end
+-- /elm save: saves worn gear as the selected talent loadout's linked set.
+SlashCmdList.EUILOADOUTMANAGER = function(msg)
+    if not IS_FOREVER and strtrim(tostring(msg or "")):lower() == "save" and API.PromptSaveGear then
+        API.PromptSaveGear()
+        return
+    end
+    C_Timer.After(0, OpenSettingsPage)
+end
 
 -- -----------------------------------------------------------------------------
 -- ns.Loadouts: everything the tab drives
