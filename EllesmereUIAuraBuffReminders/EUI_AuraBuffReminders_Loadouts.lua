@@ -16,6 +16,8 @@ local ADDON_NAME = "EllesmereUIAuraBuffReminders"
 local PAGE_NAME = "Loadout Manager"
 local API = {}
 ns.Loadouts = API
+-- Decisions kept free of the game's API (EUI_AuraBuffReminders_LoadoutRules.lua).
+local Rules = ns.LoadoutRules
 
 -- Both frames are born here, and both stay inert while the Loadout Manager is
 -- off: the event frame registers events only for live automation, a pending
@@ -143,11 +145,16 @@ local function AutomationLive()
 end
 
 -- EllesmereUI's taint-safe print (it drops lines in raid and PvP combat and
--- during a running key).
-local function Print(msg) EllesmereUI.Print(AC() .. EllesmereUI.L("Loadout Manager") .. ":|r", msg) end
+-- during a running key). The Chat Messages setting decides what prints:
+-- Announce is a swap's progress ("info"), Print a problem ("warning").
+local function ChatLevel() return Rules.ChatLevel(Gen("chatLevel"), Gen("announce")) end
+local function Say(msg) EllesmereUI.Print(AC() .. EllesmereUI.L("Loadout Manager") .. ":|r", msg) end
+local function Print(msg)
+    if Rules.ChatAllowed(ChatLevel(), "warning") then Say(msg) end
+end
 
 local function Announce(msg)
-    if Gen("announce") then Print(msg) end
+    if Rules.ChatAllowed(ChatLevel(), "info") then Say(msg) end
 end
 
 -- Coalesce a burst of events into one refresh of the tab, and only while it
@@ -829,7 +836,6 @@ end
 -- set share it. The decisions are ns.LoadoutRules'.
 -- -----------------------------------------------------------------------------
 
-local Rules = ns.LoadoutRules
 -- The Equipment Manager's longest set name (its edit box's limit).
 local MAX_SET_NAME = 16
 
@@ -2436,6 +2442,20 @@ function API.SetQueueInCombat(value)
             if request and request.waitReason == "combat" then FinishRequest(request) end
         end
     end
+end
+
+-- The Chat Messages dropdown: "all", "warnings" or "off". The old Announce
+-- Swaps In Chat toggle follows it, read where no level was stored yet.
+function API.GetChatLevel() return ChatLevel() end
+function API.SetChatLevel(level)
+    level = Rules.ChatLevel(level, true)
+    SetGen("chatLevel", level)
+    SetGen("announce", level == "all")
+end
+-- A Loadout Manager chat line from elsewhere in the module (Save Gear),
+-- kind "info" or "warning", under the same setting.
+function API.Say(msg, kind)
+    if Rules.ChatAllowed(ChatLevel(), kind or "info") then Say(msg) end
 end
 
 function API.SetSpecWarning(value)

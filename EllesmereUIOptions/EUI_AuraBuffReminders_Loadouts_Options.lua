@@ -528,9 +528,14 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
           tooltip = "Show DON'T MOVE while talents change.",
           getValue = function() return DB().specWarning and true or false end,
           setValue = function(v) LM.SetSpecWarning(v) end },
-        { type = "toggle", text = "Announce Swaps In Chat",
-          getValue = function() return DB().announce and true or false end,
-          setValue = function(v) DB().announce = v and true or false end }
+        -- What the Loadout Manager says in chat: everything, only problems
+        -- (a set not found, gear that did not fully equip), or nothing.
+        { type = "dropdown", text = "Chat Messages",
+          tooltip = "What the Loadout Manager prints in chat. Warnings shows only problems, such as a missing gear set.",
+          values = { all = "All", warnings = "Warnings Only", off = "Off" },
+          order = { "all", "warnings", "off" },
+          getValue = function() return LM.GetChatLevel() end,
+          setValue = function(v) LM.SetChatLevel(v) end }
     ); y = y - h
 
     -- Retail: a talent loadout's linked gear set goes on when it becomes active.

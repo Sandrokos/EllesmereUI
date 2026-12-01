@@ -12,9 +12,8 @@ local _, ns = ...
 local LM = ns.Loadouts
 if not LM then return end
 
-local function Print(msg)
-    EllesmereUI.Print(EllesmereUI.HexColor(EllesmereUI.GetAccentColor()) .. EllesmereUI.L("Loadout Manager") .. ":|r", msg)
-end
+-- Chat lines go through the Loadout Manager's Chat Messages setting.
+local function Print(msg, kind) LM.Say(msg, kind) end
 
 local FAILURES = {
     combat = "Cannot save gear in combat.",
@@ -25,9 +24,9 @@ local FAILURES = {
 local function Save(configID, asNew)
     local ok, result = LM.SaveGearForLoadout(configID, asNew)
     if ok then
-        Print(EllesmereUI.Lf("Gear saved to %s.", result))
+        Print(EllesmereUI.Lf("Gear saved to %s.", result), "info")
     else
-        Print(EllesmereUI.L(FAILURES[result] or FAILURES.noloadout))
+        Print(EllesmereUI.L(FAILURES[result] or FAILURES.noloadout), "warning")
     end
 end
 
@@ -40,8 +39,8 @@ end
 -- Saves worn gear for a talent loadout; a set used elsewhere too asks first.
 function LM.PromptSaveGear(configID)
     configID = tonumber(configID) or ActiveConfigID()
-    if not configID then return Print(EllesmereUI.L(FAILURES.noloadout)) end
-    if InCombatLockdown() then return Print(EllesmereUI.L(FAILURES.combat)) end
+    if not configID then return Print(EllesmereUI.L(FAILURES.noloadout), "warning") end
+    if InCombatLockdown() then return Print(EllesmereUI.L(FAILURES.combat), "warning") end
     local set = LM.GetTalentGear(configID)
     local others = set and LM.SetUsers(set, configID) or 0
     if others == 0 then return Save(configID, false) end

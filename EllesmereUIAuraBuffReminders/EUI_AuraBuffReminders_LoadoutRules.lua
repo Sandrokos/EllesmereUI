@@ -124,5 +124,21 @@ function R.TruncateUTF8(s, maxChars)
     return s
 end
 
+-- The Chat Messages level: "all", "warnings" or "off". Until one is stored,
+-- the old Announce Swaps In Chat toggle decides (off there kept warnings).
+local CHAT_LEVELS = { all = true, warnings = true, off = true }
+function R.ChatLevel(stored, announce)
+    if CHAT_LEVELS[stored] then return stored end
+    if stored == nil and announce == false then return "warnings" end
+    return "all"
+end
+
+-- Whether a chat line of a kind ("info" or "warning") prints at a level.
+function R.ChatAllowed(level, kind)
+    if level == "off" then return false end
+    if level == "warnings" then return kind == "warning" end
+    return true
+end
+
 if ns then ns.LoadoutRules = R end
 return R
