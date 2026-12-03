@@ -47,6 +47,7 @@ local GENERAL_DEFAULTS = {
     specWarning = true,  -- the DON'T MOVE panel while a talent loadout loads
     askBeforeSwap = false, -- a Yes / No prompt before every automatic swap (the Auto-Swap dropdown)
     gearFollowsTalents = true, -- a talent loadout becoming active equips its linked gear set (retail)
+    runesFollowTalents = true, -- ...and puts its saved Omnium Folio runes back (retail)
 }
 
 -- The Auto-Swap dropdown is a view over three of them: { gearEnabled,
@@ -865,6 +866,28 @@ local function GearFollowLive()
     return (store and next(store) ~= nil) and true or false
 end
 
+-- Omnium Folio runes (retail, owner 2026-12-03): each saved talent loadout's
+-- runes, in the roster's "talentRunes" field: { [configID] = { [nodeID] =
+-- entryID } }. Recorded when the player changes runes, put back when the
+-- loadout becomes active (Runes Follow Talents). The game side is ns.Folio.
+-- One table for it all: the main chunk is at Lua's 200-local limit.
+local Runes = {}
+
+function Runes.Store(create)
+    if IS_FOREVER then return nil end
+    return EllesmereUI.CharData("talentRunes", create)
+end
+
+-- Runes Follow Talents is on. Whether the Folio is unlocked is asked where
+-- runes are read or set (it can read locked early at login), so the watch
+-- is in place once it unlocks.
+function Runes.Live()
+    return not IS_FOREVER and Gen("enabled") and Gen("runesFollowTalents") and true or false
+end
+
+-- Either follower can act: the settle watch runs for both.
+function Runes.FollowLive() return GearFollowLive() or Runes.Live() end
+
 -- The spec a saved talent loadout belongs to, false when no spec of the class
 -- has it, or nil while a spec's list cannot be read.
 local function ConfigSpec(configID)
@@ -891,15 +914,18 @@ end
 -- Drops the links of deleted talent loadouts.
 -- A loadout counts as gone only once every spec's list has loaded (an empty
 -- list is a catalog still loading, as at login): see Rules.ConfigLiveness.
+-- Saved runes go the same way.
 local function PruneTalentGear()
-    local store = TalentGearStore(false)
-    if not store or not next(store) then return end
+    local gear, runes = TalentGearStore(false), Runes.Store(false)
+    if not (gear and next(gear)) and not (runes and next(runes)) then return end
     local lists = {}
     for _, spec in ipairs(GetSpecList()) do
         local ok, ids = pcall(C_ClassTalents.GetConfigIDsBySpecID, spec.id)
         lists[#lists + 1] = { ok = ok, ids = ids }
     end
-    Rules.PruneLinks(store, function(configID) return Rules.ConfigLiveness(configID, lists) end)
+    local function isLive(configID) return Rules.ConfigLiveness(configID, lists) end
+    if gear then Rules.PruneLinks(gear, isLive) end
+    if runes then Rules.PruneLinks(runes, isLive) end
 end
 
 -- A set name for a loadout: its name cut to the Equipment Manager's limit
@@ -1515,9 +1541,32 @@ end
 -- placeGear is the set that place names, which wins), "player" (the talent
 -- panel or anything else) or "spec" (the player changed spec). A loadout the
 -- player picked marks the place: a place check there asks before undoing it.
+-- Runes Follow Talents (retail): a saved talent loadout becoming active puts
+-- its saved runes back, whoever changed it. In combat it waits, and goes on
+-- after combat only if that loadout is still the active one.
+function Runes.ApplyFor(specID, configID)
+    local store = Runes.Store(false)
+    local saved = store and configID and store[configID]
+    if not saved or not Runes.Live() or KeystoneRunning() then return end
+    if InCombatLockdown() then
+        CombatQueue.Defer("folioRunes", function()
+            local ok, now = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, specID)
+            if ok and now == configID and GetCurrentSpecID() == specID then Runes.ApplyFor(specID, configID) end
+        end)
+        return
+    end
+    local result = ns.Folio.Apply(saved)
+    if result == "applied" then
+        Announce(EllesmereUI.Lf("Applied Omnium Folio runes for %s.", Hi(ConfigName(configID) or EllesmereUI.L("talent loadout"))))
+    elseif result == "failed" then
+        Print(EllesmereUI.L("Could not apply Omnium Folio runes."))
+    end
+end
+
 OnLoadoutActive = function(by, specID, configID, placeGear)
     if specID and configID then lastActiveBySpec[specID] = configID end
     if by ~= "manager" then playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext()) end
+    Runes.ApplyFor(specID, configID)
     if not GearFollowLive() or KeystoneRunning() then return end
     local store = TalentGearStore(false)
     local linked = store and store[configID]
@@ -1545,7 +1594,7 @@ end
 local settleQueued = false
 local function SettleLoadout()
     settleQueued = false
-    if not GearFollowLive() then return end
+    if not Runes.FollowLive() then return end
     local spec = GetCurrentSpecID()
     if not spec then return end
     local talent = requests.talent
@@ -1573,7 +1622,7 @@ local function SettleLoadout()
     OnLoadoutActive(by, spec, configID, by == "manager" and own.placeGear or nil)
 end
 QueueLoadoutSettle = function()
-    if settleQueued or not GearFollowLive() then return end
+    if settleQueued or not Runes.FollowLive() then return end
     settleQueued = true
     C_Timer.After(0, SettleLoadout)
 end
@@ -2085,7 +2134,7 @@ local function OnSpecChanged()
     -- lands before a re-swap's check. A spec change of the player's marks the
     -- place now, so that check asks before undoing it even while the new
     -- spec's loadout is still settling.
-    if GearFollowLive() and settleSpecID and GetCurrentSpecID() ~= settleSpecID then
+    if Runes.FollowLive() and settleSpecID and GetCurrentSpecID() ~= settleSpecID then
         playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext())
     end
     QueueLoadoutSettle()
@@ -2216,12 +2265,43 @@ EVENT_HANDLERS.EQUIPMENT_SETS_CHANGED = function()
     RequestRefresh()
 end
 
+-- Runes Follow Talents: a change to the Omnium Folio's runes is saved to the
+-- active talent loadout once the burst of updates is over. Not a commit of
+-- ours, not while talents are changing (LastSelected moves before the build
+-- lands), not the starter build.
+function Runes.Record()
+    Runes.timer = nil
+    if not Runes.Live() or ns.Folio.applying then return end
+    local talent = requests.talent
+    if (talent and talent.inFlight) or CommitCastRunning() then return end
+    local okStarter, starter = pcall(C_ClassTalents.GetStarterBuildActive)
+    if okStarter and starter then return end
+    local spec = GetCurrentSpecID()
+    if not spec then return end
+    local ok, configID = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, spec)
+    if not ok or not configID or lastActiveBySpec[spec] ~= configID then return end
+    local runes = ns.Folio.Capture()
+    if not next(runes) then return end
+    Runes.Store(true)[configID] = runes
+    RequestRefresh()
+end
+function Runes.QueueRecord()
+    if Runes.timer then Runes.timer:Cancel() end
+    Runes.timer = C_Timer.NewTimer(1.0, Runes.Record)
+end
+
 local function OnTalentCatalog(event, configID)
-    -- A deleted loadout's gear link goes with it; the list's reload sweeps
-    -- any the game deleted while the event was not heard.
+    if event == "TRAIT_CONFIG_UPDATED" and configID and not issecretvalue(configID)
+        and not ns.Folio.applying and Runes.Live() and configID == ns.Folio.ConfigID() then
+        Runes.QueueRecord()
+    end
+    -- A deleted loadout's gear link and runes go with it; the list's reload
+    -- sweeps any the game deleted while the event was not heard.
     if event == "TRAIT_CONFIG_DELETED" and not issecretvalue(configID) then
         local store = TalentGearStore(false)
         if store and configID then store[configID] = nil end
+        local runes = Runes.Store(false)
+        if runes and configID then runes[configID] = nil end
     elseif event == "TRAIT_CONFIG_LIST_UPDATED" then
         PruneTalentGear()
     end
@@ -2281,7 +2361,7 @@ UpdateRequestEvents = function()
     SetEventState("PLAYER_MOUNT_DISPLAY_CHANGED", RidingWatchWanted())
     -- Gear Follows Talents: the spec, the talent catalog and the commit
     -- cast's end, while it can act (GearFollowLive).
-    local follow = GearFollowLive()
+    local follow = Runes.FollowLive()
     SetEventState("PLAYER_SPECIALIZATION_CHANGED", specWatch or follow, true)
     -- Catalogs: a request on that channel, or the open page.
     SetEventState("EQUIPMENT_SETS_CHANGED", gear or pageShown)
@@ -2533,6 +2613,53 @@ function API.SaveGearForLoadout(configID, asNew)
     local ok, result = SaveGearForLoadout(configID, asNew)
     if ok then Edited() end
     return ok, result
+end
+-- Omnium Folio runes (retail).
+function API.FolioUnlocked() return ns.Folio.ConfigID() ~= nil end
+function API.HasTalentRunes(configID)
+    local store = Runes.Store(false)
+    local saved = store and store[tonumber(configID)]
+    return (saved and next(saved) ~= nil) and true or false
+end
+-- A loadout's saved runes for display (ns.Folio.Describe), {} with none.
+function API.GetTalentRunes(configID)
+    local store = Runes.Store(false)
+    return ns.Folio.Describe(store and store[tonumber(configID)])
+end
+-- Saves the runes on now as a loadout's: true, or false and "locked" / "empty".
+function API.SaveTalentRunes(configID)
+    configID = tonumber(configID)
+    if IS_FOREVER or not configID or not ns.Folio.ConfigID() then return false, "locked" end
+    local runes = ns.Folio.Capture()
+    if not next(runes) then return false, "empty" end
+    Runes.Store(true)[configID] = runes
+    RequestRefresh()
+    return true
+end
+-- Puts a loadout's runes on now: the active loadout only. "applied", "none",
+-- "locked", "failed", "combat" or "notactive".
+function API.ApplyTalentRunes(configID)
+    configID = tonumber(configID)
+    local spec = GetCurrentSpecID()
+    if IS_FOREVER or not configID or not spec then return "notactive" end
+    local ok, active = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, spec)
+    if not ok or active ~= configID then return "notactive" end
+    if InCombatLockdown() then return "combat" end
+    local store = Runes.Store(false)
+    local result = ns.Folio.Apply(store and store[configID])
+    RequestRefresh()
+    return result
+end
+function API.ClearTalentRunes(configID)
+    local store = Runes.Store(false)
+    if store and tonumber(configID) then store[tonumber(configID)] = nil end
+    RequestRefresh()
+end
+function API.SetRunesFollowTalents(value)
+    SetGen("runesFollowTalents", value and true or false)
+    NoteActiveLoadout()
+    UpdateRequestEvents()
+    RequestRefresh()
 end
 function API.SetGearFollowsTalents(value)
     SetGen("gearFollowsTalents", value and true or false)
