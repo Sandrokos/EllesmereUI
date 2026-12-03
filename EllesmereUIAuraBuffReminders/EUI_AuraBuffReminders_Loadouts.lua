@@ -1565,7 +1565,9 @@ end
 
 OnLoadoutActive = function(by, specID, configID, placeGear)
     if specID and configID then lastActiveBySpec[specID] = configID end
-    if by ~= "manager" then playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext()) end
+    -- Marking the place is Gear Follows Talents' (the settle watch also runs
+    -- for runes alone, which must not change how places swap).
+    if by ~= "manager" and GearFollowLive() then playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext()) end
     Runes.ApplyFor(specID, configID)
     if not GearFollowLive() or KeystoneRunning() then return end
     local store = TalentGearStore(false)
@@ -2134,7 +2136,7 @@ local function OnSpecChanged()
     -- lands before a re-swap's check. A spec change of the player's marks the
     -- place now, so that check asks before undoing it even while the new
     -- spec's loadout is still settling.
-    if Runes.FollowLive() and settleSpecID and GetCurrentSpecID() ~= settleSpecID then
+    if GearFollowLive() and settleSpecID and GetCurrentSpecID() ~= settleSpecID then
         playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext())
     end
     QueueLoadoutSettle()
@@ -2276,8 +2278,11 @@ function Runes.Record()
     if (talent and talent.inFlight) or CommitCastRunning() then return end
     local okStarter, starter = pcall(C_ClassTalents.GetStarterBuildActive)
     if okStarter and starter then return end
+    -- After a spec change the new spec's loadout counts only once settled
+    -- (settleSpecID moves then): until it lands, the runes on are the old
+    -- spec's and would overwrite the new loadout's.
     local spec = GetCurrentSpecID()
-    if not spec then return end
+    if not spec or settleQueued or settleSpecID ~= spec then return end
     local ok, configID = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, spec)
     if not ok or not configID or lastActiveBySpec[spec] ~= configID then return end
     local runes = ns.Folio.Capture()
