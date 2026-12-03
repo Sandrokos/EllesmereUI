@@ -1661,6 +1661,7 @@ end
 -- switch you made yourself is never undone). confirmed: Ask Before Swap's Yes
 -- (or the Yes that started this spec group switch).
 local CheckAndSwap
+local QueueAutoCheck -- forward: the one-per-frame automatic check, below
 
 -- Per-boss raid loadouts (retail): whether the current bucket names any boss
 -- of a raid.
@@ -1720,7 +1721,13 @@ local function RaidBossCheck(ctx, gearOnly)
         list[i] = { label = LoadoutLabel(lo), detail = table.concat(c.names, "\n"), current = current }
     end
     local key, where = BuildAutoInstanceKey(ctx), ctx.name
-    RB.ShowPicker({
+    -- Combat closed it, or kept it from opening: ask again once combat ends.
+    local function AfterCombat()
+        CombatQueue.Defer("raidBossPicker", function()
+            if AutomationLive() and key == BuildAutoInstanceKey(GetCurrentInstanceContext()) then QueueAutoCheck() end
+        end)
+    end
+    local shown = RB.ShowPicker({
         title = EllesmereUI.L("Raid Loadout"),
         subtitle = where,
         choices = list,
@@ -1731,11 +1738,13 @@ local function RaidBossCheck(ctx, gearOnly)
             CheckAndSwap(gearOnly, true)
         end,
         onDismiss = function(why)
+            if why == "combat" then AfterCombat() return end
             if why ~= "user" then return end
             raidDismissed = true
             Announce(EllesmereUI.Lf("Swap skipped for %s.", where))
         end,
     })
+    if not shown then AfterCombat() end
     return true
 end
 
@@ -1829,7 +1838,7 @@ local function RunAutoCheck()
     CheckAndSwap(opts.gearOnly, opts.confirmed)
 end
 
-local function QueueAutoCheck(opts)
+QueueAutoCheck = function(opts)
     autoCheckSerial = autoCheckSerial + 1
     autoCheckQueuedSerial = autoCheckSerial
     autoCheckOpts = opts
@@ -1848,10 +1857,10 @@ local function HandlePossibleInstanceEntry()
     managerLoad = nil
     lastSpecID = GetCurrentSpecID()
     ownSwitch = nil
-    -- A raid boss pick and Not now end with the place; outside an instance
-    -- the session's kills go (the lock keeps the rest).
+    -- A raid boss pick, Not now and the session's kills end with the place
+    -- (a new difficulty is a new place; the lock keeps the real kills).
     raidPick, raidDismissed = nil, nil
-    if not IS_FOREVER and place == "world" then RB.ResetSession() end
+    if not IS_FOREVER then RB.ResetSession() end
     UpdateRequestEvents() -- the kill event follows the place
     -- Switched off, nothing runs.
     if not AutomationLive() then return end

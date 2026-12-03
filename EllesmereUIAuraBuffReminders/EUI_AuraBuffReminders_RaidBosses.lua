@@ -152,8 +152,9 @@ function RB.Killed(instanceID, difficultyID)
     -- Mythic: the saved lockout, also before the lock reads.
     if difficultyID == RAID_MYTHIC and GetNumSavedInstances and GetSavedInstanceInfo and GetSavedInstanceEncounterInfo then
         for index = 1, GetNumSavedInstances() do
-            local _, _, _, savedDiff, _, _, _, _, _, _, numEncounters, _, _, savedID = GetSavedInstanceInfo(index)
-            if savedID == instanceID and savedDiff == difficultyID then
+            local _, _, reset, savedDiff, locked, _, _, _, _, _, numEncounters, _, _, savedID = GetSavedInstanceInfo(index)
+            -- An expired lockout (still listed, to extend) is last week's kills.
+            if savedID == instanceID and savedDiff == difficultyID and locked and (reset or 0) > 0 then
                 for j = 1, numEncounters or 0 do
                     local name, _, isKilled = GetSavedInstanceEncounterInfo(index, j)
                     if isKilled then MarkByLock(bosses, byName, j, numEncounters, name, killed) end
@@ -250,6 +251,8 @@ local function EnsurePicker()
     -- Escape closes it as Not now; combat closes it without holding.
     tinsert(UISpecialFrames, "EUILoadoutRaidPicker")
     picker:SetScript("OnHide", function(self)
+        -- Hiding UIParent (Alt+Z, a cinematic) hides it too but closes nothing.
+        if self:IsShown() then return end
         if not self._closing then
             local opts = pickerOpts
             pickerOpts = nil
