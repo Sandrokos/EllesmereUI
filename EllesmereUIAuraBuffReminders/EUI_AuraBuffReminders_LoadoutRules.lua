@@ -140,5 +140,104 @@ function R.ChatAllowed(level, kind)
     return true
 end
 
+-------------------------------------------------------------------------------
+--  Raid bosses (owner 2026-12-03): a boss of this season's raid is an
+--  activity of its own, "rb:<instanceID>:<encounterID>" (the map instance ID
+--  and the DungeonEncounterID ENCOUNTER_END reports).
+-------------------------------------------------------------------------------
+function R.BossAct(instanceID, encounterID)
+    return ("rb:%d:%d"):format(instanceID, encounterID)
+end
+
+-- A boss activity's instance and encounter IDs, or nil for any other key.
+function R.ParseBossAct(key)
+    if type(key) ~= "string" then return nil end
+    local i, e = key:match("^rb:(%d+):(%d+)$")
+    if not i then return nil end
+    return tonumber(i), tonumber(e)
+end
+
+-- The bosses ({ encounterID, name }, in journal order) not killed (a set by
+-- encounterID) and in this run (inRun: a set by encounterID, or nil when
+-- every boss is: Raid Finder plays one wing at a time).
+function R.AliveBosses(bosses, killed, inRun)
+    local alive = {}
+    for i = 1, #bosses do
+        local b = bosses[i]
+        if not killed[b.encounterID] and (inRun == nil or inRun[b.encounterID]) then
+            alive[#alive + 1] = b
+        end
+    end
+    return alive
+end
+
+-- The picker's choices: needOf(boss) is the loadout a boss needs (a table, or
+-- nil for none). One choice per loadout, in first-seen order, with the names
+-- of the bosses that need it: { { lo = loadout, names = { ... } }, ... }.
+function R.GroupChoices(bosses, needOf)
+    local choices, byLo = {}, {}
+    for i = 1, #bosses do
+        local b = bosses[i]
+        local lo = needOf(b)
+        if lo then
+            local c = byLo[lo]
+            if not c then
+                c = { lo = lo, names = {} }
+                byLo[lo] = c
+                choices[#choices + 1] = c
+            end
+            c.names[#c.names + 1] = b.name
+        end
+    end
+    return choices
+end
+
+-- What a raid check does with its choices: "none", "single" (the usual
+-- swap, or Ask Before Swap's Yes / No) or "picker".
+function R.BossPath(choices)
+    if #choices == 0 then return "none" end
+    if #choices == 1 then return "single" end
+    return "picker"
+end
+
+-- Raid (Mythic) and Raid (Non-Mythic) became one Raid activity (owner
+-- 2026-12-03). In one bucket's list of loadouts: the raidm holder takes raid
+-- (else the raidn holder); the other loses raidn and goes once it holds
+-- nothing. Returns the loadouts that lost raidn to another (empty when none).
+-- Running it again changes nothing.
+function R.MigrateRaidActs(list)
+    local mythic, normal
+    for i = 1, #list do
+        local acts = list[i].acts
+        if type(acts) == "table" then
+            if acts.raidm then mythic = list[i] end
+            if acts.raidn then normal = list[i] end
+        end
+    end
+    local dropped = {}
+    local winner = mythic or normal
+    if not winner then return dropped end
+    winner.acts.raidm, winner.acts.raidn = nil, nil
+    winner.acts.raid = true
+    if normal and normal ~= winner then
+        normal.acts.raidn = nil
+        dropped[#dropped + 1] = normal
+        if not next(normal.acts) then
+            for i = #list, 1, -1 do
+                if list[i] == normal then table.remove(list, i) end
+            end
+        end
+    end
+    return dropped
+end
+
+-- The same for a Talent Reminders activities set; true when it changed.
+function R.MigrateActSet(set)
+    if type(set) ~= "table" or not (set.raidm or set.raidn) then return false end
+    set.raidm, set.raidn = nil, nil
+    set.raid = true
+    return true
+end
+
 if ns then ns.LoadoutRules = R end
 return R
