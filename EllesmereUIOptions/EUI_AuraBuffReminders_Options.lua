@@ -3158,9 +3158,11 @@ initFrame:SetScript("OnEvent", function(self)
             end
         else
             for _, k in ipairs(type(e.a) == "table" and e.a or {}) do
+                k = A.Canon(k)
                 if type(k) == "string" and valid[k] then acts[k] = true end
             end
             for _, k in ipairs(type(e.x) == "table" and e.x or {}) do
+                k = A.Canon(k)
                 if type(k) == "string" and valid[k] and not acts[k] then nn[k] = true end
             end
         end

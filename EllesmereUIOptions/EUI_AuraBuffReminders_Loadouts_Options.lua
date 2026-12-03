@@ -66,7 +66,7 @@ local GROUPS = {
 }
 local GROUP_BY_ALL = {}
 for _, g in ipairs(GROUPS) do GROUP_BY_ALL[g.all] = g end
-local RAID_KEYS = { "raidm", "raidn", "raidold" }
+local RAID_KEYS = { "raid", "raidold" }
 local OTHER_KEYS = { "tw", "delve", "world" }
 
 -- A loadout's gear and talents ("M+ Gear + AoE Build"); a missing set or
@@ -315,8 +315,7 @@ ns.CardPulse, ns.CardGlyph, ns.CardRow, ns.CardClassTitle = CardPulse, CardGlyph
 --  activity another loadout of your spec holds can change between opens.
 -------------------------------------------------------------------------------
 local ACTIVITY_TIPS = {
-    raidm   = "This season's raid on Mythic.",
-    raidn   = "This season's raid on Normal, Heroic and Raid Finder.",
+    raid    = "This season's raids on every difficulty, and any of their bosses with no loadout of its own.",
     raidold = "Every other raid, on any difficulty.",
     tw      = "Timewalking dungeons and raids.",
     world   = "Applies when you leave an instance.",

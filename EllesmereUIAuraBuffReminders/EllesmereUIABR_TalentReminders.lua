@@ -110,24 +110,25 @@ end
 
 -------------------------------------------------------------------------------
 --  Activities (owner 2026-11-18). A reminder names the Loadout Manager's
---  activities ("d:<instanceID>" a season dungeon on Mythic, "raidm" / "raidn"
---  this season's raid on Mythic / below it, "raidold", "a:<instanceID>" an
+--  activities ("d:<instanceID>" a season dungeon on Mythic, "raid" this
+--  season's raids on every difficulty, "raidold", "a:<instanceID>" an
 --  arena, "b:<instanceID>" a battleground, "tw", "delve", "world"): its own in
 --  reminder.acts, the ones its Not Needed reminder shows in in
 --  reminder.notNeededActs (sets). A reminder saved before either keeps its
 --  zone names and Not Needed choice and is read through them, a view: nothing
 --  is converted until the options edit it (Edit / EditNotNeeded). A zone of
---  the list above is its activities (the raid both of its own); a zone no
---  longer on it still matches by its name. The old choice reads Never as
---  none, Current Season Instances as the list's zones, All Instances as
---  every activity but the open world.
+--  the list above is its activities; a zone no longer on it still matches by
+--  its name. The old choice reads Never as none, Current Season Instances as
+--  the list's zones, All Instances as every activity but the open world.
+--  "raidm" / "raidn" (Raid on Mythic / below it, until 2026-12-03) read as
+--  "raid", and an edit or an import turns them into it.
 -------------------------------------------------------------------------------
 local ZONE_ACTS = {}  -- zone name -> { [activity] = true }; nil for a zone with no ID
 for _, z in ipairs(TALENT_REMINDER_ZONES) do
     local id, acts = z.instanceID, nil
     if id then
         if z.type == "dungeon" then acts = { ["d:" .. id] = true }
-        elseif z.type == "raid" then acts = { raidm = true, raidn = true }
+        elseif z.type == "raid" then acts = { raid = true }
         elseif z.type == "arena" then acts = { ["a:" .. id] = true }
         elseif z.type == "pvp" then acts = { ["b:" .. id] = true } end
     end
@@ -147,10 +148,21 @@ end
 
 local TRActs = {}
 
+-- An activity key as it reads now: Raid (Mythic) / Raid (Non-Mythic) are Raid.
+function TRActs.Canon(k)
+    if k == "raidm" or k == "raidn" then return "raid" end
+    return k
+end
+-- Whether a set holds an activity, its old Raid keys reading as Raid.
+local function SetHas(set, act)
+    if set[act] == true then return true end
+    return act == "raid" and (set.raidm == true or set.raidn == true)
+end
+
 -- Whether a reminder names an activity.
 function TRActs.Has(r, act)
     if act == nil then return false end
-    if type(r.acts) == "table" then return r.acts[act] == true end
+    if type(r.acts) == "table" then return SetHas(r.acts, act) end
     local zns = r.zoneNames
     if type(zns) == "table" and #zns > 0 then
         for i = 1, #zns do
@@ -180,7 +192,7 @@ end
 -- Whether a reminder's Not Needed reminder shows in an activity.
 function TRActs.NotNeededHas(r, act)
     if act == nil then return false end
-    if type(r.notNeededActs) == "table" then return r.notNeededActs[act] == true end
+    if type(r.notNeededActs) == "table" then return SetHas(r.notNeededActs, act) end
     local mode = NotNeededMode(r)
     if mode == "all" then return act ~= "world" end
     if mode == "season" then return SEASON_ACTS[act] == true end
@@ -191,7 +203,10 @@ end
 -- through its zones takes them as activities now, its zones no longer on the
 -- list staying in zoneNames.
 function TRActs.Edit(r)
-    if type(r.acts) == "table" then return r.acts end
+    if type(r.acts) == "table" then
+        ns.LoadoutRules.MigrateActSet(r.acts)
+        return r.acts
+    end
     local acts, legacy = {}, {}
     for _, zn in ipairs(SavedZones(r) or {}) do
         local za = ZONE_ACTS[zn]
@@ -211,7 +226,10 @@ end
 -- its old choice takes that choice over keys (the checklist's activities),
 -- less the reminder's own activities.
 function TRActs.EditNotNeeded(r, keys)
-    if type(r.notNeededActs) == "table" then return r.notNeededActs end
+    if type(r.notNeededActs) == "table" then
+        ns.LoadoutRules.MigrateActSet(r.notNeededActs)
+        return r.notNeededActs
+    end
     local nn = {}
     for _, k in ipairs(keys) do
         if TRActs.NotNeededHas(r, k) and not TRActs.Has(r, k) then nn[k] = true end

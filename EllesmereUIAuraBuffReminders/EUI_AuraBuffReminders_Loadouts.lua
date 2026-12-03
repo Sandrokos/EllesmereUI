@@ -61,17 +61,20 @@ local SWAP_MODES = {
 -- The activities a loadout applies to (owner 2026-11-17). Every place is one
 -- activity at most (ActivityFor); a place that is none swaps nothing.
 -- Retail: each of the season's Mythic+ dungeons on Mythic and in keys
--- ("d:<instanceID>"), this season's raids on Mythic and below it, every other
--- raid, each arena ("a:<instanceID>") and battleground ("b:<instanceID>") of
+-- ("d:<instanceID>"), this season's raids on every difficulty ("raid"; each
+-- of their bosses is "rb:<instanceID>:<encounterID>", owner 2026-12-03), every
+-- other raid, each arena ("a:<instanceID>") and battleground ("b:<instanceID>") of
 -- the Talent Reminders zone list, Timewalking, Delves and the open world. A
 -- Normal or Heroic run of a season dungeon, the other dungeons and the
 -- scenarios are none. WoW Forever: dungeons, raids, battlegrounds, the open
 -- world and Riding (gear only: worn while mounted in the open world).
 -- Labels are the tab's English text; L() translates them.
 local ACTIVITY_LABELS = {
-    raidm = "Raid (Mythic)", raidn = "Raid (Non-Mythic)", raidold = "Old Raids",
+    raidold = "Old Raids",
     tw = "Timewalking", delve = "Delves", pvp = "Battlegrounds",
-    world = "Open World", dungeon = "Dungeons", raid = "Raids", riding = "Riding",
+    world = "Open World", dungeon = "Dungeons", riding = "Riding",
+    -- Retail: the season's raids; WoW Forever: every raid.
+    raid = IS_FOREVER and "Raids" or "Raid",
 }
 -- WoW Forever's activities in the tab's order (retail's tab lists its own
 -- groups: the season's dungeons, the raids, the arenas and battlegrounds, then
@@ -941,7 +944,6 @@ end
 local MPLUS_DIFFICULTIES = { [8] = true, [23] = true }         -- Keystone, Mythic
 local TIMEWALKING_DIFFICULTIES = { [24] = true, [33] = true } -- TW dungeon, TW raid
 local DELVE_DIFFICULTIES = { [208] = true }                    -- Delves
-local RAID_MYTHIC = 16
 
 -- This season's raids, by instance ID: the Talent Reminders zone list, the
 -- one place the season's raid is named (its SEASON UPDATE tag). Read on first
@@ -992,7 +994,7 @@ local function ActivityFor(ctx)
     end
     if kind == "raid" then
         if not ctx.instanceID then return nil end
-        if SeasonRaid(ctx.instanceID) then return diff == RAID_MYTHIC and "raidm" or "raidn" end
+        if SeasonRaid(ctx.instanceID) then return "raid" end
         return "raidold"
     end
     if kind == "scenario" then return (diff and DELVE_DIFFICULTIES[diff]) and "delve" or nil end
@@ -2483,6 +2485,20 @@ end
 -- choice, so it becomes the Loadout Manager off with both channels back,
 -- which swaps nothing either. Then what live automation needs is registered.
 local function Init()
+    -- Raid (Mythic) and Raid (Non-Mythic) are one Raid activity now (owner
+    -- 2026-12-03): each bucket's loadouts move over (running it again changes
+    -- nothing); a Non-Mythic loadout that lost out to a Mythic one is named.
+    local store = not IS_FOREVER and Store(false)
+    if type(store) == "table" then
+        for _, list in pairs(store) do
+            if type(list) == "table" then
+                for _, lo in ipairs(Rules.MigrateRaidActs(list)) do
+                    local name = lo.gear or TalentDisplayName(lo.talent) or "?"
+                    Print(EllesmereUI.Lf("Your Raid (Non-Mythic) loadout %s was dropped: your Raid (Mythic) loadout now covers the raid on every difficulty.", Bad(name)))
+                end
+            end
+        end
+    end
     if Gen("gearEnabled") == false and Gen("talentEnabled") == false then
         SetGen("enabled", false)
         SetGen("gearEnabled", true)
