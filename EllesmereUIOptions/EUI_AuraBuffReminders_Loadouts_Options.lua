@@ -593,7 +593,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
               tooltip = "Equip a talent loadout's linked gear set when it becomes active.",
               getValue = function() return DB().gearFollowsTalents and true or false end,
               setValue = function(v) LM.SetGearFollowsTalents(v) end },
-            nil
+            { type = "spacer" }
         ); y = y - h
     end
 
