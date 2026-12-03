@@ -119,8 +119,37 @@ local function GroupText(out, acts, g, skip)
     for _, name in ipairs(others) do out[#out + 1] = name end
 end
 
+-- Per-boss raid loadouts (retail, owner 2026-12-03): every boss activity of
+-- this season's raids, in the list's and the journal's order.
+local function BossKeys()
+    local keys = {}
+    for _, raid in ipairs(LM.SeasonRaids()) do
+        for _, b in ipairs(LM.RaidBosses(raid.id)) do keys[#keys + 1] = LM.BossAct(raid.id, b.encounterID) end
+    end
+    return keys
+end
+
+-- The bosses a loadout holds by name in journal order, then any the journal
+-- has not named yet.
+local function BossText(out, acts)
+    local seen = {}
+    for _, key in ipairs(BossKeys()) do
+        seen[key] = true
+        if acts[key] then out[#out + 1] = LM.ActivityLabel(key) end
+    end
+    local others = {}
+    for key in pairs(acts) do
+        if not seen[key] and type(key) == "string" and key:sub(1, 3) == "rb:" then
+            others[#others + 1] = LM.ActivityLabel(key)
+        end
+    end
+    table.sort(others)
+    for _, name in ipairs(others) do out[#out + 1] = name end
+end
+
 -- A loadout's activities in the tab's order: the season's dungeons, the
--- raids, the arenas, the battlegrounds, then the rest (skip: as GroupText's).
+-- raids and their bosses, the arenas, the battlegrounds, then the rest (skip:
+-- as GroupText's).
 local function ActivitiesText(acts, skip)
     local out = {}
     local function Keys(keys)
@@ -133,6 +162,7 @@ local function ActivitiesText(acts, skip)
     else
         GroupText(out, acts, GROUPS[1], skip)
         Keys(RAID_KEYS)
+        BossText(out, acts)
         GroupText(out, acts, GROUPS[2], skip)
         GroupText(out, acts, GROUPS[3], skip)
         Keys(OTHER_KEYS)
@@ -359,6 +389,8 @@ local function True() return true end
 --    dim(key) -> bool, dimTooltip(key)  a row resting dimmed, still clickable
 --    top = { { label = , onClick = }, ... }  actions above the list
 --    mplusTip  the Mythic+ Dungeons header's tooltip
+--    bosses  list each season raid's bosses under Raids (retail; the
+--      Loadout Manager's add row only: Talent Reminders have no bosses)
 --    maxVisible (14), emptyLabel ("Select Activities")
 --    undo (false: a draft nothing saves yet), undoDeep + undoAfter: the
 --      checklist's undo (EllesmereUI.BuildVisOptsCBDropdown). Without undoDeep
@@ -388,9 +420,9 @@ local function BuildActivityChecklist(parent, w, level, spec)
         if not g then spec.set(key, on) return end
         for _, k in ipairs(Unlocked(g)) do spec.set(k, on) end
     end
-    local function Item(key, label)
+    local function Item(key, label, tooltip)
         return {
-            key = key, label = label, tooltip = ACTIVITY_TIPS[key],
+            key = key, label = label, tooltip = tooltip or ACTIVITY_TIPS[key],
             dimFn = spec.dim and function() return spec.dim(key) end,
             dimTooltip = spec.dimTooltip and function() return spec.dimTooltip(key) end,
             lockedFn = spec.locked and function() return Locked(key) end,
@@ -428,6 +460,18 @@ local function BuildActivityChecklist(parent, w, level, spec)
         Group(GROUPS[1], "Mythic+ Dungeons", spec.mplusTip or "On Mythic and in keys. Normal and Heroic runs swap nothing.")
         items[#items + 1] = { isHeader = true, label = "Raids" }
         for _, key in ipairs(RAID_KEYS) do items[#items + 1] = Item(key, LM.ActivityLabel(key)) end
+        -- The Loadout Manager's own list: each season raid's bosses.
+        if spec.bosses then
+            for _, raid in ipairs(LM.SeasonRaids()) do
+                local bosses = LM.RaidBosses(raid.id)
+                items[#items + 1] = { isHeader = true, label = raid.name,
+                    tooltip = #bosses == 0 and "Its bosses show once the Encounter Journal has loaded them." or nil }
+                for _, b in ipairs(bosses) do
+                    items[#items + 1] = Item(LM.BossAct(raid.id, b.encounterID), b.name,
+                        "Only this boss. Bosses without a loadout of their own use the Raid loadout.")
+                end
+            end
+        end
         Group(GROUPS[2], "Arenas")
         Group(GROUPS[3], "Battlegrounds")
         items[#items + 1] = { isHeader = true, label = "Other" }
@@ -439,6 +483,11 @@ local function BuildActivityChecklist(parent, w, level, spec)
         local set = {}
         for _, k in ipairs(ActivityKeys()) do
             if spec.get(k) then set[k] = true end
+        end
+        if spec.bosses and not FOREVER then
+            for _, k in ipairs(BossKeys()) do
+                if spec.get(k) then set[k] = true end
+            end
         end
         if not next(set) then return nil end
         return ActivitiesText(set, Locked)
@@ -577,6 +626,8 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
         set = function(key, on) pend.acts[key] = on or nil end,
         -- The add form's picks: saved only by Add.
         undo = false,
+        -- The season raids' bosses (retail): only the Loadout Manager has them.
+        bosses = true,
         -- Dimmed while a loadout holds it where this one lands (your spec; on
         -- WoW Forever the picked talents' spec group); adding moves it.
         dim = function(key) return LM.HolderOf(key, pend.talentKey) ~= nil end,
