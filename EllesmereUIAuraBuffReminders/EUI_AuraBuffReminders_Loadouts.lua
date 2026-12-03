@@ -106,6 +106,12 @@ local lastActiveBySpec, settleSpecID, playerPickedPlace = {}, nil, nil
 -- so a load that lands after its request ended still reads as ours.
 local managerLoad
 local OnLoadoutActive, NoteActiveLoadout, QueueLoadoutSettle
+-- Per-boss raid loadouts (retail, owner 2026-12-03): the season raids' bosses,
+-- kills and picker (EUI_AuraBuffReminders_RaidBosses.lua); the loadout the raid
+-- stands for after a pick ({ instanceID, lo }) and Not now, both held until
+-- the next kill, a new place, a spec change or an edit.
+local RB = ns.RaidBosses
+local raidPick, raidDismissed
 -- The open Ask Before Swap prompt's handle (ShowConfirmPopup), if any.
 local swapPrompt
 local function CloseSwapPrompt()
@@ -359,6 +365,10 @@ end
 local function ActivityLabel(key)
     local id = type(key) == "string" and key:match("^[dab]:(%d+)$")
     if id then return InstanceName(tonumber(id)) end
+    local raidID, encounterID = Rules.ParseBossAct(key)
+    if raidID then
+        return (not IS_FOREVER and RB.BossName(raidID, encounterID)) or EllesmereUI.Lf("Boss %d", encounterID)
+    end
     return EllesmereUI.L(ACTIVITY_LABELS[key] or tostring(key))
 end
 
@@ -538,6 +548,7 @@ end
 CancelRequests = function()
     autoCheckSerial = autoCheckSerial + 1
     CloseSwapPrompt()
+    if not IS_FOREVER then RB.ClosePicker() end
     for _, kind in ipairs(REQUEST_KINDS) do
         local request = requests[kind]
         if request then FinishRequest(request) end
@@ -1034,10 +1045,17 @@ end
 
 -- What applies at a place: the value, "activity" and the activity's key, or
 -- nil and why.
+-- The loadout an activity stands for at a place: in a season raid after a
+-- boss pick, the picked one (so a re-check or Gear Follows Talents keeps it).
+local function PlaceLoadoutFor(ctx, act)
+    if act == "raid" and raidPick and raidPick.instanceID == ctx.instanceID then return raidPick.lo end
+    return LoadoutFor(act)
+end
+
 local function GetAssignedSetForContext(ctx)
     if ctx.inInstance and not ctx.instanceID then return nil, "missing-instance-id" end
     local act = ActivityFor(ctx)
-    local lo = LoadoutFor(act)
+    local lo = PlaceLoadoutFor(ctx, act)
     if lo and lo.gear then return lo.gear, "activity", act end
     return nil, "unassigned"
 end
@@ -1045,7 +1063,7 @@ end
 local function GetAssignedTalentForContext(ctx)
     if ctx.inInstance and not ctx.instanceID then return nil, "missing-instance-id" end
     local act = ActivityFor(ctx)
-    local lo = LoadoutFor(act) or SwitchingLoadoutFor(act)
+    local lo = PlaceLoadoutFor(ctx, act) or SwitchingLoadoutFor(act)
     if lo and lo.talent and TalentMatchesSpec(lo.talent, GetCurrentSpecID()) then return lo.talent, "activity", act end
     return nil, "unassigned"
 end
@@ -1643,6 +1661,84 @@ end
 -- switch you made yourself is never undone). confirmed: Ask Before Swap's Yes
 -- (or the Yes that started this spec group switch).
 local CheckAndSwap
+
+-- Per-boss raid loadouts (retail): whether the current bucket names any boss
+-- of a raid.
+local function HasBossLoadouts(instanceID)
+    local prefix = "rb:" .. instanceID .. ":"
+    for _, lo in ipairs(BucketList(BucketKey())) do
+        if type(lo.acts) == "table" then
+            for act in pairs(lo.acts) do
+                if type(act) == "string" and act:sub(1, #prefix) == prefix then return true end
+            end
+        end
+    end
+    return false
+end
+
+-- A loadout's gear and talents, as the picker names it.
+local function LoadoutLabel(lo)
+    local talent = lo.talent and TalentDisplayName(lo.talent)
+    if lo.gear and talent then return lo.gear .. "  +  " .. talent end
+    return lo.gear or talent or "?"
+end
+
+-- In a season raid whose bosses have loadouts (and no pick holds), the
+-- bosses still alive decide: none needing anything does nothing, one loadout
+-- for all of them goes the usual way (the pick holds it), several bring up
+-- the picker. Returns true when the check is done with (nothing, picker),
+-- false to go on with the usual swap.
+local function RaidBossCheck(ctx, gearOnly)
+    local instanceID = ctx.instanceID
+    if IS_FOREVER or not ctx.inInstance or ActivityFor(ctx) ~= "raid" or not RB.IsSeasonRaid(instanceID) then return false end
+    if raidPick and raidPick.instanceID == instanceID then return false end
+    if not HasBossLoadouts(instanceID) then return false end
+    local spec = GetCurrentSpecID()
+    local raidLo = LoadoutFor("raid")
+    local function NeedOf(b)
+        local lo = HeldIn(BucketKey(), Rules.BossAct(instanceID, b.encounterID)) or raidLo
+        if lo and lo.talent and not TalentMatchesSpec(lo.talent, spec) then return nil end
+        return lo
+    end
+    local killed, inRun = RB.Killed(instanceID, ctx.difficultyID)
+    local choices = Rules.GroupChoices(Rules.AliveBosses(RB.Bosses(instanceID), killed, inRun), NeedOf)
+    local path = Rules.BossPath(choices)
+    if path == "none" then
+        -- The journal not read yet: the raid's own loadout, as without bosses.
+        return #RB.Bosses(instanceID) > 0
+    end
+    if path == "single" then
+        raidPick = { instanceID = instanceID, lo = choices[1].lo }
+        return false
+    end
+    if raidDismissed then return true end
+    local gearOn, talentOn = Gen("gearEnabled"), Gen("talentEnabled")
+    local list = {}
+    for i, c in ipairs(choices) do
+        local lo = c.lo
+        local current = not (gearOn and GearNeedsSwap(lo.gear)) and not (talentOn and TalentNeedsSwap(lo.talent))
+        list[i] = { label = LoadoutLabel(lo), detail = table.concat(c.names, "\n"), current = current }
+    end
+    local key, where = BuildAutoInstanceKey(ctx), ctx.name
+    RB.ShowPicker({
+        title = EllesmereUI.L("Raid Loadout"),
+        subtitle = where,
+        choices = list,
+        onPick = function(i)
+            -- Still where (and on the spec) you were asked.
+            if key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
+            raidPick = { instanceID = instanceID, lo = choices[i].lo }
+            CheckAndSwap(gearOnly, true)
+        end,
+        onDismiss = function(why)
+            if why ~= "user" then return end
+            raidDismissed = true
+            Announce(EllesmereUI.Lf("Swap skipped for %s.", where))
+        end,
+    })
+    return true
+end
+
 CheckAndSwap = function(gearOnly, confirmed)
     if not Gen("enabled") then return end
     if KeystoneRunning() then return end -- gear and talents are locked mid-key
@@ -1654,6 +1750,8 @@ CheckAndSwap = function(gearOnly, confirmed)
     -- This check expresses new intent, including the absence of an assignment.
     -- Cancel an older request before resolving the new context.
     if pickedHere then CloseSwapPrompt() else CancelRequests() end
+    -- A season raid with boss loadouts: the bosses still alive decide.
+    if not confirmed and RaidBossCheck(ctx, gearOnly) then return end
 
     local setName, gearSource, gearKey, talentStored, talentSource, talentKey
     if Gen("gearEnabled") then setName, gearSource, gearKey = GetAssignedSetForContext(ctx) end
@@ -1750,6 +1848,11 @@ local function HandlePossibleInstanceEntry()
     managerLoad = nil
     lastSpecID = GetCurrentSpecID()
     ownSwitch = nil
+    -- A raid boss pick and Not now end with the place; outside an instance
+    -- the session's kills go (the lock keeps the rest).
+    raidPick, raidDismissed = nil, nil
+    if not IS_FOREVER and place == "world" then RB.ResetSession() end
+    UpdateRequestEvents() -- the kill event follows the place
     -- Switched off, nothing runs.
     if not AutomationLive() then return end
     CancelRequests()
@@ -1945,6 +2048,26 @@ EVENT_HANDLERS.CHALLENGE_MODE_START = function()
     CancelRequests()
 end
 
+-- Registered while automation is live in a season raid (retail). A kill
+-- ends the pick and Not now; once out of combat, and 2s on so the lock has
+-- the kill, the bosses still alive are checked again. A wipe does nothing.
+local BOSS_KILL_DELAY = 2
+EVENT_HANDLERS.ENCOUNTER_END = function(_, encounterID, _, _, _, success)
+    if issecretvalue(encounterID) or issecretvalue(success) or success ~= 1 then return end
+    local ctx = GetCurrentInstanceContext()
+    if not (ctx.inInstance and RB.IsSeasonRaid(ctx.instanceID)) then return end
+    RB.NoteKill(ctx.instanceID, encounterID)
+    raidPick, raidDismissed = nil, nil
+    local key = BuildAutoInstanceKey(ctx)
+    local function Recheck()
+        C_Timer.After(BOSS_KILL_DELAY, function()
+            if not AutomationLive() or key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
+            QueueAutoCheck()
+        end)
+    end
+    if InCombatLockdown() then CombatQueue.Defer("raidBossKill", Recheck) else Recheck() end
+end
+
 -- Registered for the player only. It also fires without a spec change
 -- (entering an arena, for one): only a new spec ID counts, so a spec event
 -- that lands before the zone events of an entry never swallows the entry.
@@ -1962,6 +2085,8 @@ local function OnSpecChanged()
     local known = lastSpecID ~= nil
     lastSpecID = specID
     if not known then return end
+    -- A new spec has its own loadouts: a raid boss pick or Not now no longer holds.
+    raidPick, raidDismissed = nil, nil
     -- WoW Forever: the module's own group switch just landed.
     local own = IS_FOREVER and ownSwitch and ownSwitch.group == ActiveSpecGroup() and ownSwitch or nil
     ownSwitch = nil
@@ -2141,6 +2266,9 @@ UpdateRequestEvents = function()
     SetEventState("PLAYER_ENTERING_WORLD", context)
     SetEventState("ZONE_CHANGED_NEW_AREA", context)
     SetEventState("CHALLENGE_MODE_START", context)
+    -- Raid boss kills: live automation in a season raid (retail).
+    local here = not IS_FOREVER and AutomationLive() and GetCurrentInstanceContext()
+    SetEventState("ENCOUNTER_END", here and here.inInstance and RB.IsSeasonRaid(here.instanceID) or false)
     SetEventState("PLAYER_MOUNT_DISPLAY_CHANGED", RidingWatchWanted())
     -- Gear Follows Talents: the spec, the talent catalog and the commit
     -- cast's end, while it can act (GearFollowLive).
@@ -2308,6 +2436,12 @@ function API.PvpMaps(kind)
     return list
 end
 
+-- This season's raids ({ id, name }) and a raid's bosses ({ encounterID,
+-- name } in journal order, empty until the journal answers); retail only.
+function API.SeasonRaids() return IS_FOREVER and NO_ENTRIES or RB.SeasonRaids() end
+function API.RaidBosses(instanceID) return IS_FOREVER and NO_ENTRIES or RB.Bosses(instanceID) end
+function API.BossAct(instanceID, encounterID) return Rules.BossAct(instanceID, encounterID) end
+
 -- The activity of where you are (nil for none), Talent Reminders' read of a
 -- place too: one context read per frame (GetTime() is fixed within a frame).
 local pageCtx, pageCtxStamp = {}, nil
@@ -2323,6 +2457,7 @@ end
 -- An edit is new intent: an automatic swap in flight ends, and a Riding
 -- loadout added or deleted turns the mount event on or off.
 local function Edited()
+    raidPick = nil -- the picked loadout may have changed or gone
     CancelRequests()
     UpdateRequestEvents()
 end
