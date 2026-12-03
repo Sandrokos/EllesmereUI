@@ -239,5 +239,38 @@ function R.MigrateActSet(set)
     return true
 end
 
+-- Omnium Folio runes. saved: { [nodeID] = entryID }. nodes: { [nodeID] =
+-- { purchased, active = entryID, entries = { [entryID] = true }, posX, posY } }.
+-- The selections that put saved runes back: a node still bought, still
+-- offering the entry, with another entry active. Sorted by node ID.
+function R.RuneChanges(saved, nodes)
+    local changes = {}
+    if type(saved) ~= "table" or type(nodes) ~= "table" then return changes end
+    for nodeID, entryID in pairs(saved) do
+        local node = nodes[nodeID]
+        if node and node.purchased and node.entries and node.entries[entryID] and node.active ~= entryID then
+            changes[#changes + 1] = { nodeID = nodeID, entryID = entryID }
+        end
+    end
+    table.sort(changes, function(a, b) return a.nodeID < b.nodeID end)
+    return changes
+end
+
+-- The Folio's row numbers: top to bottom, then left to right.
+function R.RuneRows(nodes)
+    local list = {}
+    for nodeID, node in pairs(nodes or {}) do
+        list[#list + 1] = { id = nodeID, y = node.posY or 0, x = node.posX or 0 }
+    end
+    table.sort(list, function(a, b)
+        if a.y ~= b.y then return a.y < b.y end
+        if a.x ~= b.x then return a.x < b.x end
+        return a.id < b.id
+    end)
+    local rows = {}
+    for i = 1, #list do rows[list[i].id] = i end
+    return rows
+end
+
 if ns then ns.LoadoutRules = R end
 return R
