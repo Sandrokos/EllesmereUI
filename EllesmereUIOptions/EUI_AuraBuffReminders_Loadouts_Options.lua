@@ -27,6 +27,8 @@ local PP = EllesmereUI.PanelPP
 -- tab's rebuilds.
 local pend = { acts = {} }
 local cardOpen = {}
+-- The talent loadout table's view: "tracked" or "all" (owner 2026-12-07).
+local talentView = "tracked"
 
 local function DB() return LM.DB() end
 local function Refresh(force) EllesmereUI:RefreshPage(force and true or nil) end
@@ -869,15 +871,34 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
     end
 
     ---------------------------------------------------------------------------
-    --  Talent loadout gear (retail): one card per spec listing its saved
-    --  talent loadouts, each with the gear set it wears when it becomes
-    --  active (Gear Follows Talents), a picker for it and Save Gear, and
-    --  under it its saved Omnium Folio runes (Runes Follow Talents)
+    --  Talent loadouts (retail, owner 2026-12-07): one card per spec holding a
+    --  table, one row per saved talent loadout: its gear set (the link Gear
+    --  Follows Talents equips), its saved Omnium Folio runes (Runes Follow
+    --  Talents), Switch and a menu (Save Gear, Copy Gear To, Save / Apply
+    --  Runes, Stop Tracking). Tracked (the default) lists the loadouts with a
+    --  gear link or saved runes; All lists every one, to start tracking it.
     ---------------------------------------------------------------------------
     if not FOREVER then
         _, h = W:Spacer(parent, y, 15); y = y - h
-        _, h = W:SectionHeader(parent, "TALENT LOADOUT GEAR & RUNES", y); y = y - h
-        local GEAR_DD_W = 200
+        local section
+        section, h = W:SectionHeader(parent, "TALENT LOADOUTS", y); y = y - h
+        local VIEW_VALUES = { tracked = "Tracked", all = "All" }
+        local viewDD = EllesmereUI.BuildDropdownControl(section, 120, section:GetFrameLevel() + 2,
+            VIEW_VALUES, { "tracked", "all" },
+            function() return talentView end,
+            function(v) talentView = v; Refresh(true) end)
+        PP.Size(viewDD, 120, 26)
+        PP.Point(viewDD, "BOTTOMRIGHT", section, "BOTTOMRIGHT", 0, 6)
+        viewDD._ttText = "Tracked: loadouts with saved gear or runes. All: every saved talent loadout."
+
+        -- The row's columns, right to left: the menu, Switch, the runes, the
+        -- gear picker; offsets from the row's right edge.
+        local GEAR_DD_W, MORE_W, SWITCH_W, GAP, BLOCK_GAP = 180, 30, 70, 8, 16
+        local FOLIO_ICON, CHIP_ICON, CHIP_GAP, CHIP_MAX = 24, 22, 6, 5
+        local RUNES_W = FOLIO_ICON + 10 + CHIP_MAX * (CHIP_ICON + CHIP_GAP)
+        local RUNES_X = SIDE_PAD + MORE_W + GAP + SWITCH_W + BLOCK_GAP + RUNES_W
+        local DD_X = RUNES_X + BLOCK_GAP + GEAR_DD_W
+        local HEAD_H = 22
 
         -- The link's state: its set, "Shared with N", or none / missing.
         local function LinkStatus(configID)
@@ -889,16 +910,184 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             return set
         end
 
-        local function BuildTalentGearRow(lo, cy, shade, active)
+        local function Caption(row, text, fromRight)
+            local fs = row:CreateFontString(nil, "OVERLAY")
+            fs:SetFont(fontPath, 11, outline)
+            fs:SetTextColor(0.5, 0.5, 0.5, 1)
+            if fromRight then
+                fs:SetPoint("LEFT", row, "RIGHT", -fromRight, 0)
+            else
+                fs:SetPoint("LEFT", row, "LEFT", SIDE_PAD, 0)
+            end
+            fs:SetText(EllesmereUI.L(text))
+        end
+        local function BuildTableHead(cy)
+            local row = CardRow(parent, cy, HEAD_H, false)
+            Caption(row, "Loadout")
+            Caption(row, "Gear Set", DD_X)
+            Caption(row, "Runes", RUNES_X)
+            return HEAD_H
+        end
+
+        -- The runes cell: the Folio's icon (greyed while it is locked), then
+        -- one icon per saved rune in the Folio's row order (name in the
+        -- tooltip; a red border, with what is on now, when the rune on now
+        -- differs). Repainted in place.
+        local function BuildRunesCell(row, lo)
+            local cell = CreateFrame("Frame", nil, row)
+            cell:SetSize(RUNES_W, CHIP_ICON)
+            cell:SetPoint("LEFT", row, "RIGHT", -RUNES_X, 0)
+            local function Hover(f)
+                f:EnableMouse(true)
+                f:SetScript("OnEnter", function(self)
+                    if self.tip then EllesmereUI.ShowWidgetTooltip(self, self.tip) end
+                end)
+                f:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
+            end
+            local folio = CreateFrame("Frame", nil, cell)
+            folio:SetSize(FOLIO_ICON, FOLIO_ICON)
+            folio:SetPoint("LEFT", cell, "LEFT", 0, 0)
+            folio.icon = folio:CreateTexture(nil, "ARTWORK")
+            folio.icon:SetAllPoints()
+            folio.icon:SetAtlas("midnight-landingbutton-up")
+            Hover(folio)
+            local emptyFS = cell:CreateFontString(nil, "OVERLAY")
+            emptyFS:SetFont(fontPath, 12, outline)
+            emptyFS:SetTextColor(0.5, 0.5, 0.5, 1)
+            emptyFS:SetPoint("LEFT", folio, "RIGHT", 10, 0)
+            local chips = {}
+            local function Chip(i)
+                if chips[i] then return chips[i] end
+                local chip = CreateFrame("Frame", nil, cell)
+                chip:SetSize(CHIP_ICON, CHIP_ICON)
+                chip:SetPoint("LEFT", folio, "RIGHT", 10 + (i - 1) * (CHIP_ICON + CHIP_GAP), 0)
+                chip.border = chip:CreateTexture(nil, "BACKGROUND")
+                chip.border:SetPoint("TOPLEFT", -1, 1)
+                chip.border:SetPoint("BOTTOMRIGHT", 1, -1)
+                chip.icon = chip:CreateTexture(nil, "ARTWORK")
+                chip.icon:SetAllPoints()
+                chip.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                Hover(chip)
+                chips[i] = chip
+                return chip
+            end
+            local function Paint()
+                local unlocked = LM.FolioUnlocked()
+                local list = unlocked and LM.GetTalentRunes(lo.configID) or {}
+                folio.icon:SetDesaturated(not unlocked)
+                folio.icon:SetAlpha(unlocked and 1 or 0.4)
+                folio.tip = EllesmereUI.L("Omnium Folio") .. "\n"
+                    .. Grey(unlocked and EllesmereUI.L("Runes saved with this talent loadout.")
+                                     or EllesmereUI.L("Omnium Folio not unlocked"))
+                emptyFS:SetText((unlocked and #list == 0) and EllesmereUI.L("No runes saved") or "")
+                -- More runes than the cell holds: the last chip names the rest.
+                local shown = math.min(#list, CHIP_MAX)
+                for i = 1, math.max(shown, #chips) do
+                    local r = list[i]
+                    if r and i <= shown then
+                        local chip = Chip(i)
+                        chip.icon:SetTexture(r.icon)
+                        local tip = r.name
+                        if r.differs then
+                            chip.border:SetColorTexture(1, 0.3, 0.3, 1)
+                            tip = tip .. "\n" .. Red(EllesmereUI.Lf("Now: %s", r.currentName or "?"))
+                        else
+                            chip.border:SetColorTexture(0, 0, 0, 0.6)
+                        end
+                        if i == shown and #list > shown then
+                            for j = shown + 1, #list do tip = tip .. "\n" .. list[j].name end
+                        end
+                        chip.tip = tip
+                        chip:Show()
+                    elseif chips[i] then
+                        chips[i]:Hide()
+                    end
+                end
+            end
+            Paint()
+            EllesmereUI.RegisterWidgetRefresh(Paint)
+        end
+
+        -- The row's menu: Save Gear, Copy Gear To (every other saved talent
+        -- loadout, by spec), Save Runes, Apply Runes (the active loadout),
+        -- Stop Tracking (asks first).
+        local function StopTracking(lo)
+            local users = #LM.TalentUsers(lo.configID)
+            local msg = EllesmereUI.Lf("Forget the gear link and runes saved for %s?", lo.name)
+            if users > 0 then
+                msg = msg .. "\n\n" .. EllesmereUI.Lf("%d activity loadouts use it; they keep working.", users)
+            end
+            EllesmereUI:ShowConfirmPopup({
+                title = "Stop Tracking", message = msg,
+                confirmText = "Stop Tracking", cancelText = "Cancel",
+                onConfirm = function() LM.StopTracking(lo.configID); Refresh(true) end,
+            })
+        end
+        local function OpenMenu(owner, lo, active)
+            if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+            MenuUtil.CreateContextMenu(owner, function(_, root)
+                root:CreateTitle(lo.name)
+                root:CreateButton(EllesmereUI.L("Save Gear"), function() LM.PromptSaveGear(lo.configID) end)
+                local copy = root:CreateButton(EllesmereUI.L("Copy Gear To"))
+                copy:SetEnabled(LM.GetTalentGear(lo.configID) ~= nil)
+                for _, spec in ipairs(LM.GetSpecList()) do
+                    local others = {}
+                    for _, o in ipairs(LM.ListTalentLoadoutsForSpec(spec.id)) do
+                        if o.configID ~= lo.configID then others[#others + 1] = o end
+                    end
+                    if #others > 0 then
+                        copy:CreateTitle(LM.SpecName(spec.id) or tostring(spec.name))
+                        for _, o in ipairs(others) do
+                            copy:CreateButton(o.name, function()
+                                LM.CopyTalentGear(lo.configID, o.configID)
+                                Refresh(true)
+                            end)
+                        end
+                    end
+                end
+                local saveRunes = root:CreateButton(EllesmereUI.L("Save Runes"), function()
+                    local ok, why = LM.SaveTalentRunes(lo.configID)
+                    if not ok and why == "empty" then
+                        LM.Say(EllesmereUI.L("No Omnium Folio runes are chosen."), "warning")
+                    end
+                end)
+                saveRunes:SetEnabled(LM.FolioUnlocked())
+                local applyRunes = root:CreateButton(EllesmereUI.L("Apply Runes"), function()
+                    local result = LM.ApplyTalentRunes(lo.configID)
+                    if result == "combat" then
+                        LM.Say(EllesmereUI.L("Runes cannot change in combat."), "warning")
+                    elseif result == "failed" then
+                        LM.Say(EllesmereUI.L("Could not apply Omnium Folio runes."), "warning")
+                    end
+                end)
+                applyRunes:SetEnabled(active and LM.FolioUnlocked() and LM.HasTalentRunes(lo.configID) or false)
+                root:CreateDivider()
+                local stop = root:CreateButton(EllesmereUI.L("Stop Tracking"), function() StopTracking(lo) end)
+                stop:SetEnabled(LM.IsTracked(lo.configID))
+            end)
+        end
+
+        local function BuildTalentRow(specID, lo, cy, shade, active)
             local row = CardRow(parent, cy, ROW_H, shade)
             local icon = row:CreateTexture(nil, "ARTWORK")
             icon:SetSize(26, 26)
             icon:SetPoint("LEFT", row, "LEFT", SIDE_PAD, 0)
             icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
-            local save = EllesmereUI.BuildInlineButton(row, "Save Gear", function()
-                LM.PromptSaveGear(lo.configID)
-            end, { width = 90, tip = "Save what you wear as this loadout's gear set." })
+            EllesmereUI.BuildInlineButton(row, "...", function(self) OpenMenu(self, lo, active) end,
+                { width = MORE_W, tip = "Save Gear, Copy Gear To, runes and Stop Tracking." })
+            EllesmereUI.BuildInlineButton(row, "Switch", function()
+                local step = LM.SwitchToTalentLoadout(specID, lo.configID)
+                if step == "spec" then
+                    LM.Say(EllesmereUI.Lf("Changing specialization, then loading %s.", lo.name), "info")
+                elseif step == "failed" then
+                    LM.Say(EllesmereUI.L("Could not switch to that talent loadout."), "warning")
+                end
+            end, { width = SWITCH_W, tip = "Make this talent loadout active (changes specialization first if needed).",
+                   disabled = function() return active or InCombatLockdown() end,
+                   disabledTooltip = active and "Already active." or "Cannot switch in combat.", rawTooltip = true })
+
+            BuildRunesCell(row, lo)
 
             local values, order, update, attach = LivePicker(
                 DIM .. EllesmereUI.L("No Gear Set") .. "|r", GearEntries,
@@ -918,7 +1107,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
                     Refresh()
                 end)
             PP.Size(dd, GEAR_DD_W, 30)
-            PP.Point(dd, "RIGHT", save, "LEFT", -10, 0)
+            PP.Point(dd, "LEFT", row, "RIGHT", -DD_X, 0)
             dd._ttText = "The gear set this talent loadout wears when it becomes active."
             attach(dd)
 
@@ -954,122 +1143,28 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             return ROW_H
         end
 
-        -- A talent loadout's runes line: the Omnium Folio's icon (greyed while
-        -- it is locked), then its saved runes in the Folio's row order, one
-        -- icon each (name in the tooltip; a red border, with what is on now
-        -- in the tooltip, when the rune on now differs), and Save Runes /
-        -- Apply / Clear. Chips are pooled and repainted in place.
-        local RUNE_H, FOLIO_ICON, CHIP_ICON, CHIP_GAP = 34, 24, 22, 6
-        local function BuildRunesRow(lo, cy, shade, active)
-            local row = CardRow(parent, cy, RUNE_H, shade)
-            local clear = EllesmereUI.BuildInlineButton(row, "Clear", function()
-                LM.ClearTalentRunes(lo.configID)
-            end, { width = 60, tip = "Forget this loadout's saved runes.",
-                   disabled = function() return not LM.HasTalentRunes(lo.configID) end })
-            local apply = EllesmereUI.BuildInlineButton(row, "Apply", function()
-                local result = LM.ApplyTalentRunes(lo.configID)
-                if result == "combat" then
-                    LM.Say(EllesmereUI.L("Runes cannot change in combat."), "warning")
-                elseif result == "failed" then
-                    LM.Say(EllesmereUI.L("Could not apply Omnium Folio runes."), "warning")
-                end
-            end, { width = 60, tip = "Put these runes on now.",
-                   disabled = function()
-                       return not (active and LM.FolioUnlocked() and LM.HasTalentRunes(lo.configID))
-                   end,
-                   disabledTooltip = "Only the active talent loadout's saved runes can be applied now.", rawTooltip = true })
-            local save = EllesmereUI.BuildInlineButton(row, "Save Runes", function()
-                local ok, why = LM.SaveTalentRunes(lo.configID)
-                if not ok and why == "empty" then
-                    LM.Say(EllesmereUI.L("No Omnium Folio runes are chosen."), "warning")
-                end
-            end, { width = 90, tip = "Save the runes you have on now as this loadout's.",
-                   disabled = function() return not LM.FolioUnlocked() end })
-
-            local folio = CreateFrame("Frame", nil, row)
-            folio:SetSize(FOLIO_ICON, FOLIO_ICON)
-            folio:SetPoint("LEFT", row, "LEFT", SIDE_PAD + 26 + 10, 0)
-            folio.icon = folio:CreateTexture(nil, "ARTWORK")
-            folio.icon:SetAllPoints()
-            folio.icon:SetAtlas("midnight-landingbutton-up")
-            folio:EnableMouse(true)
-            folio:SetScript("OnEnter", function(self)
-                if self.tip then EllesmereUI.ShowWidgetTooltip(self, self.tip) end
-            end)
-            folio:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
-
-            local emptyFS = row:CreateFontString(nil, "OVERLAY")
-            emptyFS:SetFont(fontPath, 12, outline)
-            emptyFS:SetTextColor(0.5, 0.5, 0.5, 1)
-            emptyFS:SetPoint("LEFT", folio, "RIGHT", 10, 0)
-
-            local chips = {}
-            local function Chip(i)
-                local chip = chips[i]
-                if chip then return chip end
-                chip = CreateFrame("Frame", nil, row)
-                chip:SetSize(CHIP_ICON, CHIP_ICON)
-                chip.border = chip:CreateTexture(nil, "BACKGROUND")
-                chip.border:SetPoint("TOPLEFT", -1, 1)
-                chip.border:SetPoint("BOTTOMRIGHT", 1, -1)
-                chip.icon = chip:CreateTexture(nil, "ARTWORK")
-                chip.icon:SetAllPoints()
-                chip.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-                chip:EnableMouse(true)
-                chip:SetScript("OnEnter", function(self)
-                    if self.tip then EllesmereUI.ShowWidgetTooltip(self, self.tip) end
-                end)
-                chip:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
-                chips[i] = chip
-                return chip
-            end
-
-            local function Paint()
-                local unlocked = LM.FolioUnlocked()
-                local list = unlocked and LM.GetTalentRunes(lo.configID) or {}
-                local n = #list
-                folio.icon:SetDesaturated(not unlocked)
-                folio.icon:SetAlpha(unlocked and 1 or 0.4)
-                folio.tip = EllesmereUI.L("Omnium Folio") .. "\n"
-                    .. Grey(unlocked and EllesmereUI.L("Runes saved with this talent loadout.")
-                                     or EllesmereUI.L("Omnium Folio not unlocked"))
-                emptyFS:SetText((unlocked and n == 0) and EllesmereUI.L("No runes saved") or "")
-                for i = 1, math.max(n, #chips) do
-                    local r = list[i]
-                    if r then
-                        local chip = Chip(i)
-                        chip:ClearAllPoints()
-                        chip:SetPoint("LEFT", folio, "RIGHT", 10 + (i - 1) * (CHIP_ICON + CHIP_GAP), 0)
-                        chip.icon:SetTexture(r.icon)
-                        if r.differs then
-                            chip.border:SetColorTexture(1, 0.3, 0.3, 1)
-                            chip.tip = r.name .. "\n" .. Red(EllesmereUI.Lf("Now: %s", r.currentName or "?"))
-                        else
-                            chip.border:SetColorTexture(0, 0, 0, 0.6)
-                            chip.tip = r.name
-                        end
-                        chip:Show()
-                    elseif chips[i] then
-                        chips[i]:Hide()
-                    end
-                end
-            end
-            Paint()
-            EllesmereUI.RegisterWidgetRefresh(Paint)
-            return RUNE_H
-        end
-
+        local tracked = talentView == "tracked"
         for _, spec in ipairs(LM.GetSpecList()) do
             local specID = spec.id
             local key = "tg:" .. specID
-            if cardOpen[key] == nil and specID == current then cardOpen[key] = true end
-            local loadouts = LM.ListTalentLoadoutsForSpec(specID)
+            local loadouts = {}
+            for _, lo in ipairs(LM.ListTalentLoadoutsForSpec(specID)) do
+                if not tracked or LM.IsTracked(lo.configID) then loadouts[#loadouts + 1] = lo end
+            end
+            -- Your spec opens on its own, unless it has nothing to list.
+            if cardOpen[key] == nil and specID == current and #loadouts > 0 then cardOpen[key] = true end
             local active = LM.ActiveTalentConfig(specID)
             local _, specName, _, icon, _, classFile, className = GetSpecializationInfoByID(specID)
             local class = classFile or playerClass
+            local desc
+            if #loadouts == 0 then
+                desc = tracked and EllesmereUI.L("Nothing tracked") or EllesmereUI.L("No saved talent loadouts")
+            else
+                desc = tracked and EllesmereUI.Lf("%d tracked", #loadouts) or EllesmereUI.Lf("%d loadouts", #loadouts)
+            end
             local tile = { key = key,
                 display = (specName and className) and (specName .. " " .. className) or tostring(spec.name),
-                desc = EllesmereUI.L("Talent Loadouts") .. ": " .. #loadouts,
+                desc = desc,
                 buildContent = function(_, cy)
                     if #loadouts == 0 then
                         local row = CardRow(parent, cy, ROW_H, false)
@@ -1077,12 +1172,14 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
                         emptyFS:SetFont(fontPath, 13, outline)
                         emptyFS:SetTextColor(0.5, 0.5, 0.5, 1)
                         emptyFS:SetPoint("CENTER")
-                        emptyFS:SetText(EllesmereUI.L("No saved talent loadouts."))
+                        emptyFS:SetText(tracked
+                            and EllesmereUI.L("Nothing tracked yet. Pick All to link gear or save runes.")
+                            or EllesmereUI.L("No saved talent loadouts."))
                         return cy - ROW_H
                     end
+                    cy = cy - BuildTableHead(cy)
                     for i, lo in ipairs(loadouts) do
-                        cy = cy - BuildTalentGearRow(lo, cy, i % 2 == 0, lo.configID == active)
-                        cy = cy - BuildRunesRow(lo, cy, i % 2 == 0, lo.configID == active)
+                        cy = cy - BuildTalentRow(specID, lo, cy, i % 2 == 0, lo.configID == active)
                     end
                     return cy
                 end }
@@ -1090,6 +1187,8 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
                 enabled = true, expanded = cardOpen, descW = 440, noSearch = true,
                 glyph = function(hdr) CardGlyph(hdr, icon, class) end })
             CardClassTitle(tile, class)
+            -- Nothing to list: the card rests dimmed.
+            if #loadouts == 0 and tile._hdr then tile._hdr:SetAlpha(0.55) end
         end
     end
 
