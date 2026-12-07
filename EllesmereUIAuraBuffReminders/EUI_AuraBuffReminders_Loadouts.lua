@@ -2197,8 +2197,23 @@ local function OnSpecChanged()
         lastSpecID = specID
         raidPick, raidDismissed = nil, nil
         CancelRequests()
+        -- The new spec's talent list can lag its spec event: wait (0.5s at a
+        -- time, 5s at most) until it lists the loadout, then load.
+        local tries = 0
         local function Load()
-            if GetCurrentSpecID() == picked.specID then Switch.Load(picked.specID, picked.configID) end
+            local step = Rules.SwitchLoadStep({
+                listed = GetTalentLoadoutInfoByID(picked.configID) ~= nil,
+                tries = tries, maxTries = 10,
+                specChanged = GetCurrentSpecID() ~= picked.specID,
+            })
+            if step == "load" then
+                Switch.Load(picked.specID, picked.configID)
+            elseif step == "wait" then
+                tries = tries + 1
+                C_Timer.After(0.5, function()
+                    if InCombatLockdown() then CombatQueue.Defer("talentSwitch", Load) else Load() end
+                end)
+            end
         end
         if InCombatLockdown() then CombatQueue.Defer("talentSwitch", Load) else Load() end
         UpdateRequestEvents()

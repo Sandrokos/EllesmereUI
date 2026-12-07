@@ -331,6 +331,16 @@ end
 
 -- A spec event while Switch waits: "load" (its spec landed), "drop" (another
 -- spec did) or "wait" (no change yet, or the spec is unknown).
+-- Switch's load once the spec has changed: "load" when the new spec lists
+-- the loadout (or the retries ran out: the load then says what is wrong),
+-- "wait" while its talent list is still catching up with the spec change,
+-- "drop" once the spec moved on.
+function R.SwitchLoadStep(o)
+    if o.specChanged then return "drop" end
+    if o.listed or (o.tries or 0) >= (o.maxTries or 0) then return "load" end
+    return "wait"
+end
+
 function R.SwitchOnSpec(o)
     local cur = o.currentSpecID
     if cur == nil or cur == o.fromSpecID then return "wait" end
