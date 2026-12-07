@@ -44,6 +44,18 @@ end
 --  Bosses, from the Encounter Journal
 -------------------------------------------------------------------------------
 local journalOf = {} -- map instance ID -> journal instance ID
+
+-- The journal names no boss until Blizzard_EncounterJournal has loaded
+-- (owner 2026-12-07: none showed before the journal was opened once). It is
+-- loaded the first time a read needs it, out of combat.
+local journalLoaded
+local function EnsureJournal()
+    if journalLoaded or not (C_AddOns and C_AddOns.LoadAddOn and C_AddOns.IsAddOnLoaded) then return end
+    if C_AddOns.IsAddOnLoaded("Blizzard_EncounterJournal") then journalLoaded = true return end
+    if InCombatLockdown() then return end
+    journalLoaded = true
+    pcall(C_AddOns.LoadAddOn, "Blizzard_EncounterJournal")
+end
 local bossesOf = {}  -- map instance ID -> { { encounterID, name }, ... }
 
 -- The journal instance of a map instance, newest tier first. The journal's
@@ -77,14 +89,24 @@ end
 function RB.Bosses(instanceID)
     if not instanceID then return NO_ENTRIES end
     if bossesOf[instanceID] then return bossesOf[instanceID] end
+    EnsureJournal()
     local journalID = JournalInstance(instanceID)
     if not (journalID and EJ_GetEncounterInfoByIndex) then return NO_ENTRIES end
-    local list, i = {}, 1
-    while true do
-        local name, _, _, _, _, _, encounterID = EJ_GetEncounterInfoByIndex(i, journalID)
-        if not name then break end
-        if encounterID then list[#list + 1] = { encounterID = encounterID, name = name } end
-        i = i + 1
+    local function Read()
+        local list, i = {}, 1
+        while true do
+            local name, _, _, _, _, _, encounterID = EJ_GetEncounterInfoByIndex(i, journalID)
+            if not name then break end
+            if encounterID then list[#list + 1] = { encounterID = encounterID, name = name } end
+            i = i + 1
+        end
+        return list
+    end
+    local list = Read()
+    -- Still nothing: the journal answers for the instance it has selected.
+    if #list == 0 and EJ_SelectInstance and not InCombatLockdown() then
+        pcall(EJ_SelectInstance, journalID)
+        list = Read()
     end
     if #list == 0 then return NO_ENTRIES end
     bossesOf[instanceID] = list
