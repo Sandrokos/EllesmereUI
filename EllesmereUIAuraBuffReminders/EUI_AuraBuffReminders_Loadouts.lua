@@ -76,6 +76,9 @@ local ACTIVITY_LABELS = {
     world = "Open World", dungeon = "Dungeons", riding = "Riding",
     -- Retail: the season's raids; WoW Forever: every raid.
     raid = IS_FOREVER and "Raids" or "All Raids",
+    -- Retail category defaults (owner 2026-12-07).
+    ["def:d"] = "Mythic+ Dungeons Default", ["def:a"] = "Arenas Default",
+    ["def:b"] = "Battlegrounds Default",
 }
 -- WoW Forever's activities in the tab's order (retail's tab lists its own
 -- groups: the season's dungeons, the raids, the arenas and battlegrounds, then
@@ -1054,6 +1057,9 @@ local function LoadoutFor(act)
     if not act then return nil end
     local lo = HeldIn(BucketKey(), act)
     if not lo and IS_FOREVER then lo = HeldIn(SHARED_BUCKET, act) end
+    -- Retail: a place with none of its own takes its category's default.
+    local def = not lo and not IS_FOREVER and Rules.DefaultKeyOf(act)
+    if def then lo = HeldIn(BucketKey(), def) end
     return lo
 end
 -- WoW Forever: the other spec group's loadout that brings its talents to an
@@ -1987,22 +1993,7 @@ local function AddToBucket(key, gear, talent, acts)
         list = {}
         store[key] = list
     end
-    for i = #list, 1, -1 do
-        local held = list[i].acts
-        if type(held) == "table" then
-            for act in pairs(acts) do held[act] = nil end
-        end
-        if type(held) ~= "table" or not next(held) then table.remove(list, i) end
-    end
-    local target
-    for i = 1, #list do
-        if list[i].gear == gear and SameTalent(list[i].talent, talent) then target = list[i]; break end
-    end
-    if not target then
-        target = { gear = gear, talent = talent, acts = {} }
-        list[#list + 1] = target
-    end
-    for act in pairs(acts) do target.acts[act] = true end
+    for act in pairs(acts) do Rules.AssignPlace(list, act, gear, talent, SameTalent) end
 end
 local function AddLoadout(gear, talent, acts)
     if gear == nil and talent == nil then return false, "empty" end
@@ -2609,6 +2600,39 @@ function API.AddLoadout(gear, talent, acts)
     local ok, why, key = AddLoadout(gear, talent, acts)
     if ok then Edited() end
     return ok, why, key
+end
+-- Category pages (retail): one place's own loadout in a bucket, the default
+-- it falls back to (a raid boss: the season raids' "raid"), and its edits.
+function API.DefaultKeyOf(act)
+    if Rules.ParseBossAct(act) then return "raid" end
+    return Rules.DefaultKeyOf(act)
+end
+function API.PlaceLoadout(bucket, act) return HeldIn(bucket, act) end
+function API.DefaultLoadout(bucket, act)
+    local def = API.DefaultKeyOf(act)
+    return def and HeldIn(bucket, def) or nil
+end
+-- talent: a talent loadout ({ configID, name, specID }) or nil; gear: a set
+-- name or nil. Both nil clears the place.
+function API.AssignPlace(bucket, act, gear, talent)
+    if IS_FOREVER or bucket == nil or not act then return false end
+    if gear == nil and talent == nil then return API.ClearPlace(bucket, act) end
+    local store = Store(true)
+    if not store then return false end
+    local list = type(store[bucket]) == "table" and store[bucket] or {}
+    store[bucket] = list
+    Rules.AssignPlace(list, act, gear, StoreTalentLoadout(talent), SameTalent)
+    Edited()
+    return true
+end
+function API.ClearPlace(bucket, act)
+    local store = Store(false)
+    local list = store and store[bucket]
+    if type(list) ~= "table" then return false end
+    local held = Rules.ClearPlace(list, act)
+    if #list == 0 then store[bucket] = nil end
+    if held then Edited() end
+    return held
 end
 function API.DeleteLoadout(key, index)
     local ok = DeleteLoadouts(key, index)
