@@ -272,5 +272,48 @@ function R.RuneRows(nodes)
     return rows
 end
 
+-- The tab's talent loadout table (owner 2026-12-07). A talent loadout is
+-- tracked while it has a gear link or saved runes.
+function R.IsTracked(hasGear, hasRunes)
+    return (hasGear or hasRunes) and true or false
+end
+
+-- The place loadouts that name a talent loadout: { { bucket, index, acts } },
+-- by bucket key (numbers first, ascending) then index.
+function R.TalentUsers(buckets, configID)
+    local users = {}
+    configID = tonumber(configID)
+    if type(buckets) ~= "table" or not configID then return users end
+    local keys = {}
+    for key in pairs(buckets) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b)
+        local na, nb = tonumber(a), tonumber(b)
+        if na and nb then return na < nb end
+        if na or nb then return na ~= nil end
+        return tostring(a) < tostring(b)
+    end)
+    for _, key in ipairs(keys) do
+        local list = buckets[key]
+        if type(list) == "table" then
+            for i, lo in ipairs(list) do
+                local talent = type(lo) == "table" and lo.talent
+                if type(talent) == "table" and tonumber(talent.configID) == configID then
+                    users[#users + 1] = { bucket = key, index = i, acts = lo.acts }
+                end
+            end
+        end
+    end
+    return users
+end
+
+-- What Switch does: "combat" (nothing, in combat), "active" (nothing, it is
+-- on), "spec" (change spec first) or "load" (load the loadout).
+function R.SwitchStep(o)
+    if o.inCombat then return "combat" end
+    if o.currentSpecID ~= o.targetSpecID then return "spec" end
+    if o.activeConfigID ~= nil and o.activeConfigID == o.targetConfigID then return "active" end
+    return "load"
+end
+
 if ns then ns.LoadoutRules = R end
 return R
