@@ -1499,6 +1499,24 @@ TryLoadTalentLoadout = function(request)
     local okLoad = pcall(C_ClassTalents.SwitchToLoadoutByName, loadout.name)
     Switch.Trace(request, ("SwitchToLoadoutByName(%s) -> %s, commit failed %s, casting %s"):format(
         tostring(loadout.name), tostring(okLoad), tostring(request.commitFailed), tostring(request.casting)))
+    -- It can return having done nothing (after a spec change the talent
+    -- panel still holds the old spec's list): load the config directly and
+    -- select it, as the panel would have.
+    local okSel, selNow = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, loadout.specID)
+    if Rules.LoadNeedsFallback({ ok = okLoad, casting = request.casting, commitFailed = request.commitFailed,
+        selected = okSel and selNow or nil, target = loadout.configID }) then
+        request.callingLoad = true
+        local okDirect, result = pcall(C_ClassTalents.LoadConfig, loadout.configID, true)
+        request.callingLoad = nil
+        local loadError = Enum.LoadConfigResult and Enum.LoadConfigResult.Error or 0
+        if okDirect and result ~= loadError then
+            pcall(C_ClassTalents.UpdateLastSelectedSavedConfigID, loadout.specID, loadout.configID)
+        else
+            okLoad = false
+        end
+        Switch.Trace(request, ("direct LoadConfig(%s) -> %s, result %s, casting %s"):format(
+            tostring(loadout.configID), tostring(okDirect), tostring(result), tostring(request.casting)))
+    end
     -- This command has no load-result return. Confirm through native events
     -- and applied-node evidence, never merely because the call returned.
     request.callingLoad = nil

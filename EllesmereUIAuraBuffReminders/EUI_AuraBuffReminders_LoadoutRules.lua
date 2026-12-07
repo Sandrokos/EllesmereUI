@@ -341,6 +341,15 @@ function R.RequestChannelOn(o)
     return o.channelOn and true or false
 end
 
+-- Whether the UI-aware load returned having done nothing: the call went
+-- through, no commit cast started or failed, and the spec's selected loadout
+-- did not move to the target (after a spec change the talent panel can still
+-- hold the old spec's list, trace 2026-12-07). The load then goes direct.
+function R.LoadNeedsFallback(o)
+    if not o.ok or o.casting or o.commitFailed then return false end
+    return o.selected ~= o.target
+end
+
 -- Switch's load once the spec has changed: "load" when the new spec lists
 -- the loadout and has settled (its own last loadout applied: a load sent
 -- before then is accepted and never happens, trace 2026-12-07), or once the
