@@ -350,6 +350,18 @@ function R.DefaultKeyOf(act)
     return kind and ("def:" .. kind) or nil
 end
 
+-- The default key the engine falls back to on entering a place: DefaultKeyOf,
+-- except that the Mythic+ default covers this season's dungeons only
+-- (isSeasonDungeon(instanceID)); another dungeon on Mythic swaps nothing.
+function R.FallbackKey(act, isSeasonDungeon)
+    local def = R.DefaultKeyOf(act)
+    if def == "def:d" then
+        local id = tonumber(act:match("^d:(%d+)$"))
+        if not (id and isSeasonDungeon and isSeasonDungeon(id)) then return nil end
+    end
+    return def
+end
+
 -- Takes act out of every loadout of a bucket's list, dropping loadouts left
 -- holding nothing. True when one held it.
 function R.ClearPlace(list, act)

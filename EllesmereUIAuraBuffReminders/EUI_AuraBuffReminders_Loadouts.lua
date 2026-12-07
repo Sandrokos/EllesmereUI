@@ -1057,8 +1057,14 @@ local function LoadoutFor(act)
     if not act then return nil end
     local lo = HeldIn(BucketKey(), act)
     if not lo and IS_FOREVER then lo = HeldIn(SHARED_BUCKET, act) end
-    -- Retail: a place with none of its own takes its category's default.
-    local def = not lo and not IS_FOREVER and Rules.DefaultKeyOf(act)
+    -- Retail: a place with none of its own takes its category's default (the
+    -- Mythic+ default: this season's dungeons only).
+    local def = not lo and not IS_FOREVER and Rules.FallbackKey(act, function(id)
+        for _, d in ipairs(API.SeasonDungeons()) do
+            if d.id == id then return true end
+        end
+        return false
+    end)
     if def then lo = HeldIn(BucketKey(), def) end
     return lo
 end
