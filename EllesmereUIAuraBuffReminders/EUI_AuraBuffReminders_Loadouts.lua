@@ -2224,16 +2224,28 @@ local function OnSpecChanged()
         lastSpecID = specID
         raidPick, raidDismissed = nil, nil
         CancelRequests()
-        -- The new spec's talent list can lag its spec event: wait (0.5s at a
-        -- time, 5s at most) until it lists the loadout, then load.
+        -- The new spec's talent list can lag its spec event, and the spec
+        -- change goes on applying the spec's own last loadout after it (a
+        -- load sent meanwhile is accepted and never happens): wait (0.5s at
+        -- a time, 10s at most) until the list has the loadout and the spec
+        -- has settled, then load.
         local tries = 0
+        local function Settled()
+            if CommitCastRunning() or TalentLoadBlocker() then return false end
+            local ok, sel = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, picked.specID)
+            if not ok or not sel then return true end
+            return Rules.LoadoutLanded(GetTalentSelection(sel),
+                GetTalentSelection(C_ClassTalents.GetActiveConfigID())) == true
+        end
         local function Load()
+            local listed, settled = GetTalentLoadoutInfoByID(picked.configID) ~= nil, Settled()
             local step = Rules.SwitchLoadStep({
-                listed = GetTalentLoadoutInfoByID(picked.configID) ~= nil,
-                tries = tries, maxTries = 10,
+                listed = listed, settled = settled,
+                tries = tries, maxTries = 20,
                 specChanged = GetCurrentSpecID() ~= picked.specID,
             })
-            Switch.Trace(true, ("wait for the talent list: try %d -> %s"):format(tries, step))
+            Switch.Trace(true, ("wait for the new spec: try %d, listed %s, settled %s -> %s"):format(
+                tries, tostring(listed), tostring(settled), step))
             if step == "load" then
                 Switch.Load(picked.specID, picked.configID)
             elseif step == "wait" then
@@ -2243,7 +2255,10 @@ local function OnSpecChanged()
                 end)
             end
         end
-        if InCombatLockdown() then CombatQueue.Defer("talentSwitch", Load) else Load() end
+        -- Never inside the spec event itself: the first look is 0.5s on.
+        C_Timer.After(0.5, function()
+            if InCombatLockdown() then CombatQueue.Defer("talentSwitch", Load) else Load() end
+        end)
         UpdateRequestEvents()
         RequestRefresh()
         return

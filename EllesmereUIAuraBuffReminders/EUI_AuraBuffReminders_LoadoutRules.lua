@@ -342,12 +342,13 @@ function R.RequestChannelOn(o)
 end
 
 -- Switch's load once the spec has changed: "load" when the new spec lists
--- the loadout (or the retries ran out: the load then says what is wrong),
--- "wait" while its talent list is still catching up with the spec change,
+-- the loadout and has settled (its own last loadout applied: a load sent
+-- before then is accepted and never happens, trace 2026-12-07), or once the
+-- retries ran out (the load then says what is wrong); "wait" until then;
 -- "drop" once the spec moved on.
 function R.SwitchLoadStep(o)
     if o.specChanged then return "drop" end
-    if o.listed or (o.tries or 0) >= (o.maxTries or 0) then return "load" end
+    if (o.listed and o.settled) or (o.tries or 0) >= (o.maxTries or 0) then return "load" end
     return "wait"
 end
 
