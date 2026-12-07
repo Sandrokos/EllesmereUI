@@ -30,6 +30,10 @@ local cardOpen = {}
 local autoOpened = {} -- the talent cards cardOpen holds open on their own
 -- The talent loadout table's view: "tracked" or "all" (owner 2026-12-07).
 local talentView = "tracked"
+-- Retail's sub tab (owner 2026-12-07): "loadouts" or a category page's key.
+local subTab = "loadouts"
+local SUB_TABS = { "loadouts", "dungeons", "raids", "pvp", "other" }
+local SUB_TAB_LABELS = { loadouts = "Loadouts", dungeons = "Dungeons", raids = "Raids", pvp = "PvP", other = "Other" }
 
 local function DB() return LM.DB() end
 local function Refresh(force) EllesmereUI:RefreshPage(force and true or nil) end
@@ -573,6 +577,31 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
     EllesmereUI:ClearContentHeader()
     WatchPage(parent)
 
+    -- Retail sub tabs, while the Loadout Manager is on: Loadouts (this page)
+    -- and the category pages (EUI_AuraBuffReminders_LoadoutPages_Options.lua).
+    -- The search pre-build indexes Loadouts only.
+    if not FOREVER and not EllesmereUI._prebuilding and DB().enabled then
+        local BTN_W, BTN_H = 110, 26
+        y = y - 15
+        local seg = EllesmereUI.BuildSegmentedControl({
+            parent = parent, keys = SUB_TABS, labels = SUB_TAB_LABELS,
+            width = BTN_W * #SUB_TABS, square = true, height = BTN_H,
+            getChecked = function(key) return subTab == key end,
+            onToggle = function(key)
+                if subTab == key then return end
+                subTab = key
+                Refresh(true)
+            end,
+        })
+        seg:SetPoint("TOP", parent, "TOP", 0, y)
+        y = y - (BTN_H + 15)
+        if subTab ~= "loadouts" and ns._BuildLoadoutCategory then
+            y = ns._BuildLoadoutCategory(parent, y, subTab)
+            parent:SetHeight(math.abs(y - yOffset))
+            return math.abs(y)
+        end
+    end
+
     ---------------------------------------------------------------------------
     --  General: the master switch, what swaps on its own (timing on the cog),
     --  and the two ways a swap is announced
@@ -659,259 +688,266 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
         return math.abs(y)
     end
 
-    ---------------------------------------------------------------------------
-    --  The add row, a space under GENERAL with no header: Activities | Gear
-    --  Set | Talent Loadout, side by side and centred, Add Loadout under them
-    --  (the Talent Reminders tab's layout)
-    ---------------------------------------------------------------------------
-    local CONTENT_PAD = 45
-    local DD_H, DD_GAP = 38, 12
-    y = y - 30
-    local addRow = CreateFrame("Frame", nil, parent)
-    local rowW = parent:GetWidth() - CONTENT_PAD * 2
-    PP.Size(addRow, rowW, DD_H + 12)
-    PP.Point(addRow, "TOPLEFT", parent, "TOPLEFT", CONTENT_PAD, y)
-    -- Each 260 wide, narrower when the row cannot hold three.
-    local DD_W = math.min(260, math.floor((rowW - DD_GAP * 2) / 3))
-    local startX = math.floor((rowW - (DD_W * 3 + DD_GAP * 2)) / 2)
-    local level = addRow:GetFrameLevel() + 2
-
-    local actDD = BuildActivityChecklist(addRow, DD_W, level, {
-        get = function(key) return pend.acts[key] == true end,
-        set = function(key, on) pend.acts[key] = on or nil end,
-        -- The add form's picks: saved only by Add.
-        undo = false,
-        -- The season raids' bosses (retail): only the Loadout Manager has them.
-        bosses = true,
-        -- Dimmed while a loadout holds it where this one lands (your spec; on
-        -- WoW Forever the picked talents' spec group); adding moves it.
-        dim = function(key) return LM.HolderOf(key, pend.talentKey) ~= nil end,
-        dimTooltip = function(key)
-            local lo = LM.HolderOf(key, pend.talentKey)
-            if not lo then return nil end
-            return EllesmereUI.Lf("Used by %s. Adding moves it to the new loadout.", LoadoutName(lo))
-        end,
-    })
-    PP.Size(actDD, DD_W, DD_H)
-    PP.Point(actDD, "TOPLEFT", addRow, "TOPLEFT", startX, 0)
-    actDD._ttText = "Each activity holds one loadout per spec."
-
-    local gearValues, gearOrder, gearUpdate, gearAttach = LivePicker(
-        DIM .. EllesmereUI.L("No Gear Set") .. "|r", GearEntries,
-        { icon = function(key)
-              local icon = gearIcons[key]
-              if icon then return icon, 0.08, 0.92, 0.08, 0.92 end
-          end })
-    local talentValues, talentOrder, talentUpdate, talentAttach = LivePicker(
-        DIM .. EllesmereUI.L("No Talent Loadout") .. "|r", TalentEntries)
-    EllesmereUI.RegisterWidgetRefresh(gearUpdate)
-    EllesmereUI.RegisterWidgetRefresh(talentUpdate)
-    -- A pick counts only while its list holds it: a renamed or deleted set, or
-    -- a loadout of another spec, reads as none.
-    local function GearPick()
-        if pend.gear ~= nil and gearValues[pend.gear] ~= nil then return pend.gear end
-    end
-    local function TalentPickKey()
-        if pend.talentKey ~= nil and talentValues[pend.talentKey] ~= nil then return pend.talentKey end
-    end
-
-    local gearDD = EllesmereUI.BuildDropdownControl(addRow, DD_W, level, gearValues, gearOrder,
-        function() return GearPick() or NONE end,
-        function(v) pend.gear = (v ~= NONE) and v or nil end)
-    PP.Size(gearDD, DD_W, DD_H)
-    PP.Point(gearDD, "TOPLEFT", addRow, "TOPLEFT", startX + DD_W + DD_GAP, 0)
-    gearDD._ttText = "The Equipment Manager set this loadout equips."
-    gearAttach(gearDD)
-
-    local talentDD = EllesmereUI.BuildDropdownControl(addRow, DD_W, level, talentValues, talentOrder,
-        function() return TalentPickKey() or NONE end,
-        function(v) pend.talentKey = (v ~= NONE) and v or nil end)
-    PP.Size(talentDD, DD_W, DD_H)
-    PP.Point(talentDD, "TOPLEFT", addRow, "TOPLEFT", startX + (DD_W + DD_GAP) * 2, 0)
-    talentDD._ttText = FOREVER and "The spec (Primary or Secondary) this loadout switches to."
-        or "The talent loadout to load. Your current spec's are listed."
-    talentAttach(talentDD)
-    -- The pickers' lists refill first (registered above), then their labels:
-    -- a pick renamed or deleted in the game reads as none.
-    EllesmereUI.RegisterWidgetRefresh(function()
-        gearDD._refreshLabel()
-        talentDD._refreshLabel()
-    end)
-
-    y = y - (DD_H + 12)
-    _, h = W:Spacer(parent, y, 10); y = y - h
-
-    local addFrame = CreateFrame("Frame", nil, parent)
-    PP.Size(addFrame, parent:GetWidth() or 400, 38)
-    PP.Point(addFrame, "TOPLEFT", parent, "TOPLEFT", 0, y)
-    local eg = EllesmereUI.ELLESMERE_GREEN
-    local addBtn = EllesmereUI.MakeActionButton(addFrame, EllesmereUI.EXPRESSWAY, EllesmereUI.L("Add Loadout"),
-        eg.r, eg.g, eg.b, { w = 160 })
-    PP.Point(addBtn, "CENTER", addFrame, "CENTER", 0, 0)
-    local onEnter, onLeave = addBtn:GetScript("OnEnter"), addBtn:GetScript("OnLeave")
-    addBtn:SetScript("OnLeave", function(self) onLeave(self) EllesmereUI.HideWidgetTooltip() end)
-    addBtn:SetScript("OnEnter", onEnter)
-    addBtn:SetScript("OnClick", function(self)
-        local talent
-        local key = TalentPickKey()
-        if key then
-            for _, loadout in ipairs(LM.ListTalentLoadouts()) do
-                if tostring(loadout.configID) == key then talent = LM.StoreTalentLoadout(loadout) break end
-            end
-        end
-        local acts = {}
-        for k in pairs(pend.acts) do acts[k] = true end
-        local ok, why, bucket = LM.AddLoadout(GearPick(), talent, acts)
-        if not ok then
-            if why == "noacts" then
-                CardPulse(actDD)
-            elseif why == "empty" then
-                CardPulse(gearDD)
-                CardPulse(talentDD)
-            else
-                if why == "ridinggear" then CardPulse(gearDD) end
-                EllesmereUI.ShowWidgetTooltip(self, EllesmereUI.L(REFUSALS[why] or "Could not add the loadout."))
-            end
-            return
-        end
-        wipe(pend.acts)
-        pend.gear, pend.talentKey = nil, nil
-        -- The card it went to opens (WoW Forever: its talents' spec group).
-        if bucket ~= nil then cardOpen[bucket] = true end
-        Refresh(true)
-    end)
-    y = y - 38
-
-    ---------------------------------------------------------------------------
-    --  The loadouts: one card per spec (WoW Forever: per spec group, and one
-    --  for the character holding what both groups share), your spec open and,
-    --  on retail, first
-    ---------------------------------------------------------------------------
-    _, h = W:Spacer(parent, y, 15); y = y - h
-    _, h = W:SectionHeader(parent, "LOADOUTS", y); y = y - h
-
+    -- Shared by the loadout cards (WoW Forever) and the talent loadout table.
     local fontPath = EllesmereUI.GetFontPath("auraBuff") or EllesmereUI.EXPRESSWAY
     local outline = EllesmereUI.GetFontOutlineFlag("auraBuff")
     local ROW_H, SIDE_PAD = 50, 20
-
-    -- One loadout: its gear set's icon, its gear and talents, its activities
-    -- under them, and Delete at the right.
-    local function BuildLoadoutRow(bucket, index, lo, cy, shade)
-        local row = CardRow(parent, cy, ROW_H, shade)
-        local icon = row:CreateTexture(nil, "ARTWORK")
-        icon:SetSize(26, 26)
-        icon:SetPoint("LEFT", row, "LEFT", SIDE_PAD, 0)
-        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        icon:SetTexture((lo.gear and gearIcons[lo.gear]) or 134400)
-
-        local del = EllesmereUI.BuildInlineButton(row, "Delete", function()
-            LM.DeleteLoadout(bucket, index)
-            Refresh(true)
-        end, { width = 70, tip = "Delete this loadout." })
-
-        local nameFS = row:CreateFontString(nil, "OVERLAY")
-        nameFS:SetFont(fontPath, 14, outline)
-        nameFS:SetTextColor(1, 1, 1, 1)
-        nameFS:SetJustifyH("LEFT")
-        nameFS:SetWordWrap(false)
-        nameFS:SetMaxLines(1)
-        nameFS:SetPoint("BOTTOMLEFT", row, "LEFT", SIDE_PAD + 26 + 10, 1)
-        nameFS:SetPoint("RIGHT", del, "LEFT", -12, 0)
-        nameFS:SetText(LoadoutName(lo))
-
-        local actFS = row:CreateFontString(nil, "OVERLAY")
-        actFS:SetFont(fontPath, 12, outline)
-        actFS:SetTextColor(0.6, 0.6, 0.6, 1)
-        actFS:SetJustifyH("LEFT")
-        actFS:SetWordWrap(false)
-        actFS:SetMaxLines(1)
-        actFS:SetPoint("TOPLEFT", row, "LEFT", SIDE_PAD + 26 + 10, -3)
-        actFS:SetPoint("RIGHT", del, "LEFT", -12, 0)
-        actFS:SetText(ActivitiesText(type(lo.acts) == "table" and lo.acts or {}))
-
-        -- A cut line shows whole on hover.
-        row:SetScript("OnEnter", function()
-            if actFS:IsTruncated() or nameFS:IsTruncated() then
-                EllesmereUI.ShowWidgetTooltip(row, nameFS:GetText() .. "\n" .. actFS:GetText())
-            end
-        end)
-        row:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
-        return ROW_H
-    end
-
-    local buckets = LM.Buckets()
     local current = LM.BucketKey()
-    local ordered, taken = {}, {}
-    local function Take(key)
-        local list = key ~= nil and buckets[key]
-        if type(list) == "table" and #list > 0 and not taken[key] then
-            taken[key] = true
-            ordered[#ordered + 1] = key
-        end
-    end
-    -- WoW Forever keeps Primary above Secondary, whichever is active.
-    if not FOREVER then Take(current) end
-    for _, spec in ipairs(LM.GetSpecList()) do Take(spec.id) end
-    for key in pairs(buckets) do Take(key) end
-
-    if #ordered == 0 then
-        local row = CardRow(parent, y, ROW_H, false)
-        local emptyFS = row:CreateFontString(nil, "OVERLAY")
-        emptyFS:SetFont(fontPath, 13, outline)
-        emptyFS:SetTextColor(0.5, 0.5, 0.5, 1)
-        emptyFS:SetPoint("CENTER")
-        emptyFS:SetText(EllesmereUI.L("No loadouts yet"))
-        y = y - ROW_H
-    end
-
-    -- Your spec's card starts open, the others closed (WoW Forever: the shared
-    -- card while your spec group has no card of its own).
-    local openKey = current
-    if FOREVER and not taken[current] and taken[0] then openKey = 0 end
-    if openKey ~= nil and cardOpen[openKey] == nil then cardOpen[openKey] = true end
-
     local _, playerClass = UnitClass("player")
-    for _, key in ipairs(ordered) do
-        local list = buckets[key]
-        local display, specIcon, class = nil, nil, playerClass
-        if FOREVER then
-            -- A spec group's card carries its name; the shared card the class.
-            display = key ~= 0 and LM.SpecName(key)
-                or LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[playerClass] or tostring(playerClass)
-        else
-            local _, specName, _, icon, _, classFile, className
-            if GetSpecializationInfoByID then
-                _, specName, _, icon, _, classFile, className = GetSpecializationInfoByID(key)
-            end
-            specIcon, class = icon, classFile or playerClass
-            display = (specName and className) and (specName .. " " .. className) or tostring(LM.SpecName(key))
+
+    -- WoW Forever keeps the add row and the loadout cards; retail sets places
+    -- up on the category sub tabs (owner 2026-12-07).
+    if FOREVER then
+        ---------------------------------------------------------------------------
+        --  The add row, a space under GENERAL with no header: Activities | Gear
+        --  Set | Talent Loadout, side by side and centred, Add Loadout under them
+        --  (the Talent Reminders tab's layout)
+        ---------------------------------------------------------------------------
+        local CONTENT_PAD = 45
+        local DD_H, DD_GAP = 38, 12
+        y = y - 30
+        local addRow = CreateFrame("Frame", nil, parent)
+        local rowW = parent:GetWidth() - CONTENT_PAD * 2
+        PP.Size(addRow, rowW, DD_H + 12)
+        PP.Point(addRow, "TOPLEFT", parent, "TOPLEFT", CONTENT_PAD, y)
+        -- Each 260 wide, narrower when the row cannot hold three.
+        local DD_W = math.min(260, math.floor((rowW - DD_GAP * 2) / 3))
+        local startX = math.floor((rowW - (DD_W * 3 + DD_GAP * 2)) / 2)
+        local level = addRow:GetFrameLevel() + 2
+
+        local actDD = BuildActivityChecklist(addRow, DD_W, level, {
+            get = function(key) return pend.acts[key] == true end,
+            set = function(key, on) pend.acts[key] = on or nil end,
+            -- The add form's picks: saved only by Add.
+            undo = false,
+            -- The season raids' bosses (retail): only the Loadout Manager has them.
+            bosses = true,
+            -- Dimmed while a loadout holds it where this one lands (your spec; on
+            -- WoW Forever the picked talents' spec group); adding moves it.
+            dim = function(key) return LM.HolderOf(key, pend.talentKey) ~= nil end,
+            dimTooltip = function(key)
+                local lo = LM.HolderOf(key, pend.talentKey)
+                if not lo then return nil end
+                return EllesmereUI.Lf("Used by %s. Adding moves it to the new loadout.", LoadoutName(lo))
+            end,
+        })
+        PP.Size(actDD, DD_W, DD_H)
+        PP.Point(actDD, "TOPLEFT", addRow, "TOPLEFT", startX, 0)
+        actDD._ttText = "Each activity holds one loadout per spec."
+
+        local gearValues, gearOrder, gearUpdate, gearAttach = LivePicker(
+            DIM .. EllesmereUI.L("No Gear Set") .. "|r", GearEntries,
+            { icon = function(key)
+                  local icon = gearIcons[key]
+                  if icon then return icon, 0.08, 0.92, 0.08, 0.92 end
+              end })
+        local talentValues, talentOrder, talentUpdate, talentAttach = LivePicker(
+            DIM .. EllesmereUI.L("No Talent Loadout") .. "|r", TalentEntries)
+        EllesmereUI.RegisterWidgetRefresh(gearUpdate)
+        EllesmereUI.RegisterWidgetRefresh(talentUpdate)
+        -- A pick counts only while its list holds it: a renamed or deleted set, or
+        -- a loadout of another spec, reads as none.
+        local function GearPick()
+            if pend.gear ~= nil and gearValues[pend.gear] ~= nil then return pend.gear end
         end
-        local tile = { key = key, display = display,
-            desc = EllesmereUI.L("Loadouts") .. ": " .. #list,
-            buildContent = function(_, cy)
-                for i, lo in ipairs(list) do
-                    cy = cy - BuildLoadoutRow(key, i, lo, cy, i % 2 == 0)
+        local function TalentPickKey()
+            if pend.talentKey ~= nil and talentValues[pend.talentKey] ~= nil then return pend.talentKey end
+        end
+
+        local gearDD = EllesmereUI.BuildDropdownControl(addRow, DD_W, level, gearValues, gearOrder,
+            function() return GearPick() or NONE end,
+            function(v) pend.gear = (v ~= NONE) and v or nil end)
+        PP.Size(gearDD, DD_W, DD_H)
+        PP.Point(gearDD, "TOPLEFT", addRow, "TOPLEFT", startX + DD_W + DD_GAP, 0)
+        gearDD._ttText = "The Equipment Manager set this loadout equips."
+        gearAttach(gearDD)
+
+        local talentDD = EllesmereUI.BuildDropdownControl(addRow, DD_W, level, talentValues, talentOrder,
+            function() return TalentPickKey() or NONE end,
+            function(v) pend.talentKey = (v ~= NONE) and v or nil end)
+        PP.Size(talentDD, DD_W, DD_H)
+        PP.Point(talentDD, "TOPLEFT", addRow, "TOPLEFT", startX + (DD_W + DD_GAP) * 2, 0)
+        talentDD._ttText = FOREVER and "The spec (Primary or Secondary) this loadout switches to."
+            or "The talent loadout to load. Your current spec's are listed."
+        talentAttach(talentDD)
+        -- The pickers' lists refill first (registered above), then their labels:
+        -- a pick renamed or deleted in the game reads as none.
+        EllesmereUI.RegisterWidgetRefresh(function()
+            gearDD._refreshLabel()
+            talentDD._refreshLabel()
+        end)
+
+        y = y - (DD_H + 12)
+        _, h = W:Spacer(parent, y, 10); y = y - h
+
+        local addFrame = CreateFrame("Frame", nil, parent)
+        PP.Size(addFrame, parent:GetWidth() or 400, 38)
+        PP.Point(addFrame, "TOPLEFT", parent, "TOPLEFT", 0, y)
+        local eg = EllesmereUI.ELLESMERE_GREEN
+        local addBtn = EllesmereUI.MakeActionButton(addFrame, EllesmereUI.EXPRESSWAY, EllesmereUI.L("Add Loadout"),
+            eg.r, eg.g, eg.b, { w = 160 })
+        PP.Point(addBtn, "CENTER", addFrame, "CENTER", 0, 0)
+        local onEnter, onLeave = addBtn:GetScript("OnEnter"), addBtn:GetScript("OnLeave")
+        addBtn:SetScript("OnLeave", function(self) onLeave(self) EllesmereUI.HideWidgetTooltip() end)
+        addBtn:SetScript("OnEnter", onEnter)
+        addBtn:SetScript("OnClick", function(self)
+            local talent
+            local key = TalentPickKey()
+            if key then
+                for _, loadout in ipairs(LM.ListTalentLoadouts()) do
+                    if tostring(loadout.configID) == key then talent = LM.StoreTalentLoadout(loadout) break end
                 end
-                return cy
-            end }
-        y = EllesmereUI.BuildModuleCard(parent, y, W, tile, {
-            enabled = true, expanded = cardOpen, descW = 440, noSearch = true,
-            glyph = function(hdr) CardGlyph(hdr, specIcon, class) end,
-            deleteTip = "Delete all of this card's loadouts.",
-            onDelete = function()
-                EllesmereUI:ShowConfirmPopup({
-                    title = "Delete Loadouts",
-                    message = EllesmereUI.Lf("Delete all %1$d loadouts for %2$s?", #list, display),
-                    confirmText = "Delete",
-                    cancelText = "Cancel",
-                    onConfirm = function()
-                        LM.ClearBucket(key)
-                        cardOpen[key] = nil
-                        Refresh(true)
-                    end,
-                })
-            end })
-        CardClassTitle(tile, class)
+            end
+            local acts = {}
+            for k in pairs(pend.acts) do acts[k] = true end
+            local ok, why, bucket = LM.AddLoadout(GearPick(), talent, acts)
+            if not ok then
+                if why == "noacts" then
+                    CardPulse(actDD)
+                elseif why == "empty" then
+                    CardPulse(gearDD)
+                    CardPulse(talentDD)
+                else
+                    if why == "ridinggear" then CardPulse(gearDD) end
+                    EllesmereUI.ShowWidgetTooltip(self, EllesmereUI.L(REFUSALS[why] or "Could not add the loadout."))
+                end
+                return
+            end
+            wipe(pend.acts)
+            pend.gear, pend.talentKey = nil, nil
+            -- The card it went to opens (WoW Forever: its talents' spec group).
+            if bucket ~= nil then cardOpen[bucket] = true end
+            Refresh(true)
+        end)
+        y = y - 38
+
+        ---------------------------------------------------------------------------
+        --  The loadouts: one card per spec (WoW Forever: per spec group, and one
+        --  for the character holding what both groups share), your spec open and,
+        --  on retail, first
+        ---------------------------------------------------------------------------
+        _, h = W:Spacer(parent, y, 15); y = y - h
+        _, h = W:SectionHeader(parent, "LOADOUTS", y); y = y - h
+
+
+        -- One loadout: its gear set's icon, its gear and talents, its activities
+        -- under them, and Delete at the right.
+        local function BuildLoadoutRow(bucket, index, lo, cy, shade)
+            local row = CardRow(parent, cy, ROW_H, shade)
+            local icon = row:CreateTexture(nil, "ARTWORK")
+            icon:SetSize(26, 26)
+            icon:SetPoint("LEFT", row, "LEFT", SIDE_PAD, 0)
+            icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            icon:SetTexture((lo.gear and gearIcons[lo.gear]) or 134400)
+
+            local del = EllesmereUI.BuildInlineButton(row, "Delete", function()
+                LM.DeleteLoadout(bucket, index)
+                Refresh(true)
+            end, { width = 70, tip = "Delete this loadout." })
+
+            local nameFS = row:CreateFontString(nil, "OVERLAY")
+            nameFS:SetFont(fontPath, 14, outline)
+            nameFS:SetTextColor(1, 1, 1, 1)
+            nameFS:SetJustifyH("LEFT")
+            nameFS:SetWordWrap(false)
+            nameFS:SetMaxLines(1)
+            nameFS:SetPoint("BOTTOMLEFT", row, "LEFT", SIDE_PAD + 26 + 10, 1)
+            nameFS:SetPoint("RIGHT", del, "LEFT", -12, 0)
+            nameFS:SetText(LoadoutName(lo))
+
+            local actFS = row:CreateFontString(nil, "OVERLAY")
+            actFS:SetFont(fontPath, 12, outline)
+            actFS:SetTextColor(0.6, 0.6, 0.6, 1)
+            actFS:SetJustifyH("LEFT")
+            actFS:SetWordWrap(false)
+            actFS:SetMaxLines(1)
+            actFS:SetPoint("TOPLEFT", row, "LEFT", SIDE_PAD + 26 + 10, -3)
+            actFS:SetPoint("RIGHT", del, "LEFT", -12, 0)
+            actFS:SetText(ActivitiesText(type(lo.acts) == "table" and lo.acts or {}))
+
+            -- A cut line shows whole on hover.
+            row:SetScript("OnEnter", function()
+                if actFS:IsTruncated() or nameFS:IsTruncated() then
+                    EllesmereUI.ShowWidgetTooltip(row, nameFS:GetText() .. "\n" .. actFS:GetText())
+                end
+            end)
+            row:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
+            return ROW_H
+        end
+
+        local buckets = LM.Buckets()
+        local ordered, taken = {}, {}
+        local function Take(key)
+            local list = key ~= nil and buckets[key]
+            if type(list) == "table" and #list > 0 and not taken[key] then
+                taken[key] = true
+                ordered[#ordered + 1] = key
+            end
+        end
+        -- WoW Forever keeps Primary above Secondary, whichever is active.
+        if not FOREVER then Take(current) end
+        for _, spec in ipairs(LM.GetSpecList()) do Take(spec.id) end
+        for key in pairs(buckets) do Take(key) end
+
+        if #ordered == 0 then
+            local row = CardRow(parent, y, ROW_H, false)
+            local emptyFS = row:CreateFontString(nil, "OVERLAY")
+            emptyFS:SetFont(fontPath, 13, outline)
+            emptyFS:SetTextColor(0.5, 0.5, 0.5, 1)
+            emptyFS:SetPoint("CENTER")
+            emptyFS:SetText(EllesmereUI.L("No loadouts yet"))
+            y = y - ROW_H
+        end
+
+        -- Your spec's card starts open, the others closed (WoW Forever: the shared
+        -- card while your spec group has no card of its own).
+        local openKey = current
+        if FOREVER and not taken[current] and taken[0] then openKey = 0 end
+        if openKey ~= nil and cardOpen[openKey] == nil then cardOpen[openKey] = true end
+
+        for _, key in ipairs(ordered) do
+            local list = buckets[key]
+            local display, specIcon, class = nil, nil, playerClass
+            if FOREVER then
+                -- A spec group's card carries its name; the shared card the class.
+                display = key ~= 0 and LM.SpecName(key)
+                    or LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[playerClass] or tostring(playerClass)
+            else
+                local _, specName, _, icon, _, classFile, className
+                if GetSpecializationInfoByID then
+                    _, specName, _, icon, _, classFile, className = GetSpecializationInfoByID(key)
+                end
+                specIcon, class = icon, classFile or playerClass
+                display = (specName and className) and (specName .. " " .. className) or tostring(LM.SpecName(key))
+            end
+            local tile = { key = key, display = display,
+                desc = EllesmereUI.L("Loadouts") .. ": " .. #list,
+                buildContent = function(_, cy)
+                    for i, lo in ipairs(list) do
+                        cy = cy - BuildLoadoutRow(key, i, lo, cy, i % 2 == 0)
+                    end
+                    return cy
+                end }
+            y = EllesmereUI.BuildModuleCard(parent, y, W, tile, {
+                enabled = true, expanded = cardOpen, descW = 440, noSearch = true,
+                glyph = function(hdr) CardGlyph(hdr, specIcon, class) end,
+                deleteTip = "Delete all of this card's loadouts.",
+                onDelete = function()
+                    EllesmereUI:ShowConfirmPopup({
+                        title = "Delete Loadouts",
+                        message = EllesmereUI.Lf("Delete all %1$d loadouts for %2$s?", #list, display),
+                        confirmText = "Delete",
+                        cancelText = "Cancel",
+                        onConfirm = function()
+                            LM.ClearBucket(key)
+                            cardOpen[key] = nil
+                            Refresh(true)
+                        end,
+                    })
+                end })
+            CardClassTitle(tile, class)
+        end
+
     end
 
     ---------------------------------------------------------------------------
