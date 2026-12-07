@@ -161,7 +161,8 @@ end
 -- during a running key). The Chat Messages setting decides what prints:
 -- Announce is a swap's progress ("info"), Print a problem ("warning").
 local function ChatLevel() return Rules.ChatLevel(Gen("chatLevel"), Gen("announce")) end
-local function Say(msg) EllesmereUI.Print(AC() .. EllesmereUI.L("Loadout Manager") .. ":|r", msg) end
+-- EllesmereUI's chat tag first (owner 2026-12-07), then the module's name.
+local function Say(msg) EllesmereUI.Print("|cff0cd29fEllesmereUI|r", AC() .. EllesmereUI.L("Loadout Manager") .. ":|r", msg) end
 local function Print(msg)
     if Rules.ChatAllowed(ChatLevel(), "warning") then Say(msg) end
 end
