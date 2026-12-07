@@ -3,7 +3,7 @@ if EllesmereUI and EllesmereUI.IS_FOREVER then return end -- WoW Forever: no sav
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_SaveGearButton.lua  --  Save Gear (Loadout Manager)
 --  Saves what you wear as the selected talent loadout's linked gear set
---  (Gear Follows Talents): a button beside the loadout dropdown on Blizzard's
+--  (Gear Follows Talents): a button under the loadout dropdown on Blizzard's
 --  talent panel, /elm save, and the Loadout Manager tab's rows all go through
 --  ns.Loadouts.PromptSaveGear. A set another loadout also uses asks first:
 --  update the shared set, or save a new one for this loadout.
@@ -55,7 +55,7 @@ function LM.PromptSaveGear(configID)
 end
 
 -------------------------------------------------------------------------------
---  The talent panel's button, beside its loadout dropdown. Shown while the
+--  The talent panel's button, under its loadout dropdown. Shown while the
 --  Loadout Manager is on.
 -------------------------------------------------------------------------------
 local button
@@ -70,8 +70,11 @@ local function CreateButton()
     local dropdown = talents and talents.LoadSystem and talents.LoadSystem.Dropdown
     if button or not dropdown then return end
     button = CreateFrame("Button", nil, talents)
-    button:SetSize(90, 22)
-    button:SetPoint("LEFT", dropdown, "RIGHT", 6, 0)
+    -- Under the dropdown (owner 2026-12-07): the bottom bar is 82 high with
+    -- the 30-high dropdown centred in it, leaving ~26 below; to its right the
+    -- search box starts 20 after the load system, so a button there covers it.
+    button:SetSize(110, 20)
+    button:SetPoint("TOPLEFT", dropdown, "BOTTOMLEFT", 0, -2)
     button:SetFrameLevel(dropdown:GetFrameLevel() + 2)
     EllesmereUI.MakeStyledButton(button, "Save Gear", 11, EllesmereUI.WB_COLOURS, function()
         LM.PromptSaveGear(ActiveConfigID())
