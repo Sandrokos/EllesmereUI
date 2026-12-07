@@ -707,7 +707,7 @@ local function DeferRequest(request, message, combat, waitReason, quiet)
     end
     -- Every wake-up spends one try (RetryRequest), so a wait cannot retry forever.
     if request.tries >= MAX_SWAP_RETRIES then
-        if not silent then Print(message .. " " .. EllesmereUI.L("Retry limit reached; try again when ready.")) end
+        if not silent or request.reportGiveUp then Print(message .. " " .. EllesmereUI.L("Retry limit reached; try again when ready.")) end
         FinishRequest(request)
         return
     end
@@ -1424,6 +1424,41 @@ local function TryActivateSpecGroup(request)
     ScheduleRequest(request, true)
 end
 
+-- A talent load that failed waits and retries quietly; only the last
+-- failure is reported (owner 2026-12-07). A Switch keeps its panel up.
+function Switch.LoadFailed(request, loadout)
+    request.inFlight = nil
+    if not request.manual then HideSpecChangeWarning("talents") end
+    request.reportGiveUp = true
+    DeferRequest(request, EllesmereUI.Lf("Could not load talent loadout %s.", Bad(loadout.name)), false, nil, true)
+end
+
+-- The UI-aware load can do nothing at all (after a spec change the talent
+-- panel can still hold the old spec's list): a second on, with no cast or
+-- commit seen and the selection unmoved, load the config directly and
+-- select it, as the panel would have.
+function Switch.DirectLoad(request, loadout)
+    if requests.talent ~= request or not RequestIsCurrent(request) or not request.inFlight then return end
+    local okSel, selNow = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, loadout.specID)
+    if not Rules.LoadNeedsFallback({ ok = true, casting = request.casting or request.commitCastGUID or request.commitSignal,
+        commitFailed = request.commitFailed, selected = okSel and selNow or nil, target = loadout.configID }) then return end
+    if ActiveTalentsMatch(request) == true then return end
+    request.callingLoad = true
+    local okDirect, result = pcall(C_ClassTalents.LoadConfig, loadout.configID, true)
+    request.callingLoad = nil
+    Switch.Trace(request, ("direct LoadConfig(%s) -> %s, result %s, casting %s"):format(
+        tostring(loadout.configID), tostring(okDirect), tostring(result), tostring(request.casting)))
+    if not RequestIsCurrent(request) then return end
+    local loadError = Enum.LoadConfigResult and Enum.LoadConfigResult.Error or 0
+    if not okDirect or result == loadError or request.commitFailed then
+        Switch.LoadFailed(request, loadout)
+        return
+    end
+    pcall(C_ClassTalents.UpdateLastSelectedSavedConfigID, loadout.specID, loadout.configID)
+    if request.casting then ShowSpecChangeWarning("talents", TalentDisplayName(request.value)) end
+    ScheduleRequest(request, true)
+end
+
 TryLoadTalentLoadout = function(request)
     if not RequestIsCurrent(request) or request.inFlight then return end
     if IS_FOREVER then return TryActivateSpecGroup(request) end
@@ -1504,32 +1539,18 @@ TryLoadTalentLoadout = function(request)
     local okLoad = pcall(C_ClassTalents.SwitchToLoadoutByName, loadout.name)
     Switch.Trace(request, ("SwitchToLoadoutByName(%s) -> %s, commit failed %s, casting %s"):format(
         tostring(loadout.name), tostring(okLoad), tostring(request.commitFailed), tostring(request.casting)))
-    -- It can return having done nothing (after a spec change the talent
-    -- panel still holds the old spec's list): load the config directly and
-    -- select it, as the panel would have.
-    local okSel, selNow = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, loadout.specID)
-    if Rules.LoadNeedsFallback({ ok = okLoad, casting = request.casting, commitFailed = request.commitFailed,
-        selected = okSel and selNow or nil, target = loadout.configID }) then
-        request.callingLoad = true
-        local okDirect, result = pcall(C_ClassTalents.LoadConfig, loadout.configID, true)
-        request.callingLoad = nil
-        local loadError = Enum.LoadConfigResult and Enum.LoadConfigResult.Error or 0
-        if okDirect and result ~= loadError then
-            pcall(C_ClassTalents.UpdateLastSelectedSavedConfigID, loadout.specID, loadout.configID)
-        else
-            okLoad = false
-        end
-        Switch.Trace(request, ("direct LoadConfig(%s) -> %s, result %s, casting %s"):format(
-            tostring(loadout.configID), tostring(okDirect), tostring(result), tostring(request.casting)))
+    -- Its cast can start a moment after it returns, and a load sent meanwhile
+    -- collides with it (LoadConfig Error, trace 2026-12-07). Only if nothing
+    -- has started a second on does the config load directly.
+    if okLoad and not request.commitFailed then
+        C_Timer.After(1.0, function() Switch.DirectLoad(request, loadout) end)
     end
     -- This command has no load-result return. Confirm through native events
     -- and applied-node evidence, never merely because the call returned.
     request.callingLoad = nil
     if not RequestIsCurrent(request) then return end
     if not okLoad or request.commitFailed then
-        request.inFlight = nil
-        HideSpecChangeWarning("talents")
-        DeferRequest(request, EllesmereUI.Lf("Could not load talent loadout %s.", Bad(loadout.name)))
+        Switch.LoadFailed(request, loadout)
         return
     end
     if request.casting then ShowSpecChangeWarning("talents", TalentDisplayName(request.value)) end
