@@ -732,6 +732,8 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
                 hdr:SetPoint("TOPRIGHT", child, "TOPRIGHT", -1, yOff)
                 hdr:SetFrameLevel(menu:GetFrameLevel() + 2)
                 local hdrLine = hdr._line
+                -- Opt-in nesting (item.indent, px): a group inside the one above.
+                hdr._lbl:SetPoint("LEFT", hdr, "LEFT", 10 + (item.indent or 0), 0)
                 hdr._lbl:SetText(EllesmereUI.L(item.label))
                 -- Opt-in right caption (item.rightLabel): labels the hide-lane column on dual menus.
                 if item.rightLabel then
@@ -825,6 +827,16 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
             row:SetFrameLevel(menu:GetFrameLevel() + 2)
             row._isLocked = nil
             local box, boxBrd, chk = row._box, row._boxBrd, row._chk
+            -- Opt-in nesting (item.indent, px): the row's first part moves in;
+            -- set on every use, since rows are pooled.
+            local indent = 10 + (item.indent or 0)
+            if box then
+                box:SetPoint("LEFT", row, "LEFT", indent, 0)
+            elseif row._ico then
+                row._ico:SetPoint("LEFT", row, "LEFT", indent, 0)
+            else
+                row._lbl:SetPoint("LEFT", row, "LEFT", indent, 0)
+            end
             if chk then
                 chk:SetColorTexture(EllesmereUI.ELLESMERE_GREEN.r, EllesmereUI.ELLESMERE_GREEN.g, EllesmereUI.ELLESMERE_GREEN.b, 1)
                 box:SetScript("OnEnter", nil)

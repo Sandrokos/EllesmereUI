@@ -67,6 +67,7 @@ local GROUPS = {
 local GROUP_BY_ALL = {}
 for _, g in ipairs(GROUPS) do GROUP_BY_ALL[g.all] = g end
 local RAID_KEYS = { "raid", "raidold" }
+local BOSS_INDENT = 14 -- a season raid's bosses sit inside the Raids group
 local OTHER_KEYS = { "tw", "delve", "world" }
 
 -- A loadout's gear and talents ("M+ Gear + AoE Build"); a missing set or
@@ -458,20 +459,25 @@ local function BuildActivityChecklist(parent, w, level, spec)
             for _, e in ipairs(g.list()) do items[#items + 1] = Item(g.prefix .. e.id, e.name) end
         end
         Group(GROUPS[1], "Mythic+ Dungeons", spec.mplusTip or "On Mythic and in keys. Normal and Heroic runs swap nothing.")
+        -- Raids: the season's, (the Loadout Manager's own list) each season
+        -- raid's bosses nested under its name, then every other raid last, so
+        -- the season raids never read as old ones.
         items[#items + 1] = { isHeader = true, label = "Raids" }
-        for _, key in ipairs(RAID_KEYS) do items[#items + 1] = Item(key, LM.ActivityLabel(key)) end
-        -- The Loadout Manager's own list: each season raid's bosses.
+        items[#items + 1] = Item("raid", LM.ActivityLabel("raid"))
         if spec.bosses then
             for _, raid in ipairs(LM.SeasonRaids()) do
                 local bosses = LM.RaidBosses(raid.id)
-                items[#items + 1] = { isHeader = true, label = raid.name,
+                items[#items + 1] = { isHeader = true, label = raid.name, indent = BOSS_INDENT,
                     tooltip = #bosses == 0 and "Its bosses show once the Encounter Journal has loaded them." or nil }
                 for _, b in ipairs(bosses) do
-                    items[#items + 1] = Item(LM.BossAct(raid.id, b.encounterID), b.name,
-                        "Only this boss. Bosses without a loadout of their own use the Raid loadout.")
+                    local item = Item(LM.BossAct(raid.id, b.encounterID), b.name,
+                        "Only this boss. Bosses without a loadout of their own use the Season Raids loadout.")
+                    item.indent = BOSS_INDENT
+                    items[#items + 1] = item
                 end
             end
         end
+        items[#items + 1] = Item("raidold", LM.ActivityLabel("raidold"))
         Group(GROUPS[2], "Arenas")
         Group(GROUPS[3], "Battlegrounds")
         items[#items + 1] = { isHeader = true, label = "Other" }
@@ -948,11 +954,12 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             return ROW_H
         end
 
-        -- A talent loadout's runes line: its saved Omnium Folio runes in the
-        -- Folio's row order, one chip each (icon and name; red, with what is
-        -- on now in its tooltip, when the rune on now differs), and Save
-        -- Runes / Apply / Clear. Chips are pooled and repainted in place.
-        local RUNE_H, CHIP_ICON, CHIP_MAX = 34, 18, 170
+        -- A talent loadout's runes line: the Omnium Folio's icon (greyed while
+        -- it is locked), then its saved runes in the Folio's row order, one
+        -- icon each (name in the tooltip; a red border, with what is on now
+        -- in the tooltip, when the rune on now differs), and Save Runes /
+        -- Apply / Clear. Chips are pooled and repainted in place.
+        local RUNE_H, FOLIO_ICON, CHIP_ICON, CHIP_GAP = 34, 24, 22, 6
         local function BuildRunesRow(lo, cy, shade, active)
             local row = CardRow(parent, cy, RUNE_H, shade)
             local clear = EllesmereUI.BuildInlineButton(row, "Clear", function()
@@ -979,34 +986,35 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             end, { width = 90, tip = "Save the runes you have on now as this loadout's.",
                    disabled = function() return not LM.FolioUnlocked() end })
 
-            local label = row:CreateFontString(nil, "OVERLAY")
-            label:SetFont(fontPath, 12, outline)
-            label:SetTextColor(0.6, 0.6, 0.6, 1)
-            label:SetPoint("LEFT", row, "LEFT", SIDE_PAD + 26 + 10, 0)
-            label:SetText(EllesmereUI.L("Runes") .. ":")
+            local folio = CreateFrame("Frame", nil, row)
+            folio:SetSize(FOLIO_ICON, FOLIO_ICON)
+            folio:SetPoint("LEFT", row, "LEFT", SIDE_PAD + 26 + 10, 0)
+            folio.icon = folio:CreateTexture(nil, "ARTWORK")
+            folio.icon:SetAllPoints()
+            folio.icon:SetAtlas("midnight-landingbutton-up")
+            folio:EnableMouse(true)
+            folio:SetScript("OnEnter", function(self)
+                if self.tip then EllesmereUI.ShowWidgetTooltip(self, self.tip) end
+            end)
+            folio:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
 
             local emptyFS = row:CreateFontString(nil, "OVERLAY")
             emptyFS:SetFont(fontPath, 12, outline)
             emptyFS:SetTextColor(0.5, 0.5, 0.5, 1)
-            emptyFS:SetPoint("LEFT", label, "RIGHT", 10, 0)
+            emptyFS:SetPoint("LEFT", folio, "RIGHT", 10, 0)
 
             local chips = {}
             local function Chip(i)
                 local chip = chips[i]
                 if chip then return chip end
                 chip = CreateFrame("Frame", nil, row)
-                chip:SetHeight(RUNE_H)
+                chip:SetSize(CHIP_ICON, CHIP_ICON)
+                chip.border = chip:CreateTexture(nil, "BACKGROUND")
+                chip.border:SetPoint("TOPLEFT", -1, 1)
+                chip.border:SetPoint("BOTTOMRIGHT", 1, -1)
                 chip.icon = chip:CreateTexture(nil, "ARTWORK")
-                chip.icon:SetSize(CHIP_ICON, CHIP_ICON)
-                chip.icon:SetPoint("LEFT", chip, "LEFT", 0, 0)
+                chip.icon:SetAllPoints()
                 chip.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-                chip.text = chip:CreateFontString(nil, "OVERLAY")
-                chip.text:SetFont(fontPath, 12, outline)
-                chip.text:SetJustifyH("LEFT")
-                chip.text:SetWordWrap(false)
-                chip.text:SetMaxLines(1)
-                chip.text:SetPoint("LEFT", chip.icon, "RIGHT", 5, 0)
-                chip.text:SetPoint("RIGHT", chip, "RIGHT", -8, 0)
                 chip:EnableMouse(true)
                 chip:SetScript("OnEnter", function(self)
                     if self.tip then EllesmereUI.ShowWidgetTooltip(self, self.tip) end
@@ -1017,32 +1025,27 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             end
 
             local function Paint()
-                local list = LM.FolioUnlocked() and LM.GetTalentRunes(lo.configID) or {}
+                local unlocked = LM.FolioUnlocked()
+                local list = unlocked and LM.GetTalentRunes(lo.configID) or {}
                 local n = #list
-                if not LM.FolioUnlocked() then
-                    emptyFS:SetText(EllesmereUI.L("Omnium Folio not unlocked"))
-                elseif n == 0 then
-                    emptyFS:SetText(EllesmereUI.L("No runes saved"))
-                else
-                    emptyFS:SetText("")
-                end
-                local left = label:GetRight() and (label:GetRight() - row:GetLeft() + 10) or (SIDE_PAD + 80)
-                local right = save:GetLeft() and (save:GetLeft() - row:GetLeft() - 12) or (row:GetWidth() - 260)
-                local w = n > 0 and math.min(CHIP_MAX, math.floor((right - left) / n)) or 0
+                folio.icon:SetDesaturated(not unlocked)
+                folio.icon:SetAlpha(unlocked and 1 or 0.4)
+                folio.tip = EllesmereUI.L("Omnium Folio") .. "\n"
+                    .. Grey(unlocked and EllesmereUI.L("Runes saved with this talent loadout.")
+                                     or EllesmereUI.L("Omnium Folio not unlocked"))
+                emptyFS:SetText((unlocked and n == 0) and EllesmereUI.L("No runes saved") or "")
                 for i = 1, math.max(n, #chips) do
                     local r = list[i]
                     if r then
                         local chip = Chip(i)
                         chip:ClearAllPoints()
-                        chip:SetPoint("LEFT", row, "LEFT", left + (i - 1) * w, 0)
-                        chip:SetWidth(w)
+                        chip:SetPoint("LEFT", folio, "RIGHT", 10 + (i - 1) * (CHIP_ICON + CHIP_GAP), 0)
                         chip.icon:SetTexture(r.icon)
-                        chip.text:SetText(r.name)
                         if r.differs then
-                            chip.text:SetTextColor(1, 0.3, 0.3, 1)
-                            chip.tip = r.name .. "\n" .. EllesmereUI.Lf("Now: %s", r.currentName or "?")
+                            chip.border:SetColorTexture(1, 0.3, 0.3, 1)
+                            chip.tip = r.name .. "\n" .. Red(EllesmereUI.Lf("Now: %s", r.currentName or "?"))
                         else
-                            chip.text:SetTextColor(1, 1, 1, 1)
+                            chip.border:SetColorTexture(0, 0, 0, 0.6)
                             chip.tip = r.name
                         end
                         chip:Show()

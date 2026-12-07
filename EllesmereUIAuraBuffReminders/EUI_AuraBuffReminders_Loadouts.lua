@@ -75,7 +75,7 @@ local ACTIVITY_LABELS = {
     tw = "Timewalking", delve = "Delves", pvp = "Battlegrounds",
     world = "Open World", dungeon = "Dungeons", riding = "Riding",
     -- Retail: the season's raids; WoW Forever: every raid.
-    raid = IS_FOREVER and "Raids" or "Raid",
+    raid = IS_FOREVER and "Raids" or "Season Raids",
 }
 -- WoW Forever's activities in the tab's order (retail's tab lists its own
 -- groups: the season's dungeons, the raids, the arenas and battlegrounds, then
@@ -983,17 +983,11 @@ local TIMEWALKING_DIFFICULTIES = { [24] = true, [33] = true } -- TW dungeon, TW 
 local DELVE_DIFFICULTIES = { [208] = true }                    -- Delves
 
 -- This season's raids, by instance ID: the Talent Reminders zone list, the
--- one place the season's raid is named (its SEASON UPDATE tag). Read on first
--- use; that file loads before this one.
-local seasonRaids
+-- one place the season's raids are named (its SEASON UPDATE tag, and the
+-- Encounter Journal's Current Season tier, read at load and login). Read on
+-- every call: the journal's raids can join after the first one.
 local function SeasonRaid(instanceID)
-    if not seasonRaids then
-        seasonRaids = {}
-        for _, z in ipairs(_G._EABR_TALENT_REMINDER_ZONES or NO_ENTRIES) do
-            if z.type == "raid" and z.instanceID then seasonRaids[z.instanceID] = true end
-        end
-    end
-    return seasonRaids[instanceID] == true
+    return RB.IsSeasonRaid(instanceID)
 end
 
 -- The arenas ("arena") and battlegrounds ("pvp") of the same list: each one's

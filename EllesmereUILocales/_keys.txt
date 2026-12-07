@@ -1723,8 +1723,8 @@ Run Summary
 Run Summary is disabled in Mythic+ Tools.
 Rune
 Rune %d
-Runes
 Runes cannot change in combat.
+Runes saved with this talent loadout.
 Running out of potions
 SEND IT
 SIT IT OUT

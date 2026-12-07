@@ -46,9 +46,14 @@ end
 -- out zones are removed from this picker list, but stored reminders for
 -- them are kept (hidden in options) and still name-match at runtime --
 -- re-adding a zone here revives its reminders in the options list too.
--- instanceID = GetInstanceInfo() 8th return, locale-proof.
+-- instanceID = GetInstanceInfo() 8th return, locale-proof. The season's raids
+-- are also read from the Encounter Journal's Current Season tier at load
+-- (AddJournalSeasonRaids below); the ones here (the journal's order, client
+-- 12.1.7 JournalTierXInstance) stand in until it answers.
 local TALENT_REMINDER_ZONES = {
+    { name="The Tidebound Grotto",    type="raid", instanceID=2987 },
     { name="The Venomous Abyss",      type="raid", instanceID=3004 },
+    { name="The Unbinding of Kith'ix", type="raid", instanceID=3095 },
 
     { name="Murder Row",              type="dungeon", instanceID=2813 },
     { name="Den of Nalorakk",         type="dungeon", instanceID=2825 },
@@ -138,6 +143,45 @@ local SEASON_ACTS = {}  -- Current Season Instances: every activity a zone of th
 for _, acts in pairs(ZONE_ACTS) do
     for k in pairs(acts) do SEASON_ACTS[k] = true end
 end
+
+-- The season's raids from the Encounter Journal (owner 2026-12-07): the
+-- Current Season tier is the one after the last expansion's (Blizzard_
+-- EncounterJournal: a tier past EJ_TIER_DATA is "current season"); its raids
+-- the list does not hold yet join it, after its raids. The world bosses'
+-- entry shows no difficulty, so it is skipped. The journal's selected tier is
+-- shared with its window, so it is put back. Returns how many joined.
+local function AddJournalSeasonRaids()
+    if not (EJ_GetNumTiers and EJ_SelectTier and EJ_GetCurrentTier and EJ_GetInstanceByIndex
+            and EJ_GetInstanceInfo and LE_EXPANSION_LEVEL_CURRENT) then return 0 end
+    local tier = LE_EXPANSION_LEVEL_CURRENT + 2
+    if EJ_GetNumTiers() < tier then return 0 end
+    local known, lastRaid = {}, 0
+    for i, z in ipairs(TALENT_REMINDER_ZONES) do
+        if z.instanceID then known[z.instanceID] = true end
+        if z.type == "raid" then lastRaid = i end
+    end
+    local saved = EJ_GetCurrentTier()
+    EJ_SelectTier(tier)
+    local found, i = {}, 1
+    while true do
+        local journalID = EJ_GetInstanceByIndex(i, true)
+        if not journalID then break end
+        local name, _, _, _, _, _, _, _, showsDifficulty, instanceID = EJ_GetInstanceInfo(journalID)
+        if name and showsDifficulty and instanceID and instanceID ~= 0 and not known[instanceID] then
+            known[instanceID] = true
+            found[#found + 1] = { name = name, type = "raid", instanceID = instanceID }
+        end
+        i = i + 1
+    end
+    if saved and saved ~= EJ_GetCurrentTier() then EJ_SelectTier(saved) end
+    for n, z in ipairs(found) do
+        table.insert(TALENT_REMINDER_ZONES, lastRaid + n, z)
+        ZONE_ACTS[z.name] = { raid = true }
+    end
+    if #found > 0 then SEASON_ACTS.raid = true end
+    return #found
+end
+pcall(AddJournalSeasonRaids)
 
 -- A reminder's zones as saved: the list, or the single zone of an older version.
 local function SavedZones(r)
@@ -497,6 +541,9 @@ local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_LOGIN" then
+        -- The journal may not have answered at load.
+        pcall(AddJournalSeasonRaids)
+
         -- Get DB reference from ABR
         db = _G._EABR_AceDB
         if not db then return end
