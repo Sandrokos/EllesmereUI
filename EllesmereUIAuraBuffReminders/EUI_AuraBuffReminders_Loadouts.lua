@@ -1905,6 +1905,15 @@ CheckAndSwap = function(gearOnly, confirmed)
         local riding = RidingSetNow(ctx)
         if riding then setName, gearSource, gearKey = riding, "activity", "riding" end
     end
+    if Switch.tracing then
+        local act = ActivityFor(ctx)
+        local held = act and LoadoutFor(act)
+        Switch.Trace(true, ("check: %s, type %s, difficulty %s, id %s -> activity %s; loadout %s (talent %s, gear %s); applies: talent %s, gear %s; ask %s"):format(
+            tostring(ctx.name), tostring(ctx.instanceType), tostring(ctx.difficultyID), tostring(ctx.instanceID),
+            tostring(act), held and "found" or "none", tostring(held and held.talent and held.talent.name),
+            tostring(held and held.gear), tostring(talentStored and TalentDisplayName(talentStored)),
+            tostring(setName), tostring(Gen("askBeforeSwap"))))
+    end
     -- Nothing assigned here: silent (most places have nothing assigned).
     if not setName and not talentStored then return end
 
@@ -1970,6 +1979,8 @@ end
 
 local function HandlePossibleInstanceEntry()
     local place = BuildPlaceKey(GetCurrentInstanceContext())
+    Switch.Trace(true, ("entry: place %s (was %s), automation %s"):format(tostring(place),
+        tostring(lastPlaceKey), tostring(AutomationLive())))
     if place == lastPlaceKey then return end
     lastPlaceKey = place
     playerPickedPlace = nil -- a new place: the player's pick no longer holds
