@@ -231,6 +231,10 @@ end
 -- until it lands or you change places. Its landing ends its own request (the
 -- spec is part of a request's context), so the landing is matched here.
 local ownSwitch = nil
+-- Retail: Switch.pending, the spec change the tab's Switch started to reach a talent loadout
+-- of another spec ({ specID, configID, castGUID }), until that spec lands,
+-- another spec lands, or its cast fails (owner 2026-12-07).
+local Switch = { pending = nil }
 local function GetCurrentSpecID()
     if IS_FOREVER then
         local group = ActiveSpecGroup()
@@ -2122,6 +2126,14 @@ EVENT_HANDLERS.ENCOUNTER_END = function(_, encounterID, _, _, _, success)
     if InCombatLockdown() then CombatQueue.Defer("raidBossKill", Recheck) else Recheck() end
 end
 
+-- Loads a talent loadout the player picked on the tab (Switch): a pick of
+-- the player's, so the place's own swap asks before undoing it.
+function Switch.Load(specID, configID)
+    playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext())
+    local stored = StoreTalentLoadout({ configID = configID, name = ConfigName(configID), specID = specID })
+    TryLoadTalentLoadout(BeginRequest("talent", stored, EllesmereUI.L("your pick")))
+end
+
 -- Registered for the player only. It also fires without a spec change
 -- (entering an arena, for one): only a new spec ID counts, so a spec event
 -- that lands before the zone events of an entry never swallows the entry.
@@ -2145,6 +2157,20 @@ local function OnSpecChanged()
     local own = IS_FOREVER and ownSwitch and ownSwitch.group == ActiveSpecGroup() and ownSwitch or nil
     ownSwitch = nil
     CancelRequests()
+    -- The tab's Switch changed spec to reach a loadout: load it now (after
+    -- combat, if it began), and skip the re-swap, which would undo the pick.
+    -- Any other spec landing drops the pending switch.
+    local picked = Switch.pending
+    Switch.pending = nil
+    if picked and picked.specID == specID then
+        local function Load()
+            if GetCurrentSpecID() == picked.specID then Switch.Load(picked.specID, picked.configID) end
+        end
+        if InCombatLockdown() then CombatQueue.Defer("talentSwitch", Load) else Load() end
+        UpdateRequestEvents()
+        RequestRefresh()
+        return
+    end
     local ctx = GetCurrentInstanceContext()
     if own then
         -- Its gear follows, without another switch.
@@ -2226,7 +2252,23 @@ end
 
 -- Player casts: the talent commit cast, and the end of any cast an
 -- availability wait (gear held by a cast) is waiting on.
+-- The tab's spec change: its cast has no known spell ID, so it is the first
+-- player cast to start once SetSpecialization was called (as WoW Forever's
+-- group switch); its failure drops the pending switch.
+function Switch.CastEvent(event, unit, castGUID)
+    if not Switch.pending or issecretvalue(unit) or issecretvalue(castGUID) or unit ~= "player" then return end
+    if event == "UNIT_SPELLCAST_START" then
+        if not Switch.pending.castGUID then Switch.pending.castGUID = castGUID end
+    elseif (event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED")
+        and castGUID and castGUID == Switch.pending.castGUID then
+        Switch.pending = nil
+        UpdateRequestEvents()
+        Print(EllesmereUI.L("Specialization change cancelled."))
+    end
+end
+
 local function OnCastEvent(event, unit, castGUID, spellID)
+    Switch.CastEvent(event, unit, castGUID)
     TalentCastEvent(event, unit, castGUID, spellID)
     if event == "UNIT_SPELLCAST_STOP" then ResumeRequests("availability") end
     -- A talent commit cast ended: the loadout it applied may be active now.
@@ -2361,7 +2403,7 @@ UpdateRequestEvents = function()
     -- Gear Follows Talents: the spec, the talent catalog and the commit
     -- cast's end, while it can act (GearFollowLive).
     local follow = Runes.FollowLive()
-    SetEventState("PLAYER_SPECIALIZATION_CHANGED", specWatch or follow, true)
+    SetEventState("PLAYER_SPECIALIZATION_CHANGED", specWatch or follow or Switch.pending, true)
     -- Catalogs: a request on that channel, or the open page.
     SetEventState("EQUIPMENT_SETS_CHANGED", gear or pageShown)
     for i = 1, #TALENT_CATALOG_EVENTS do
@@ -2386,7 +2428,9 @@ UpdateRequestEvents = function()
     for i = 1, #TALENT_CAST_EVENTS do
         local event = TALENT_CAST_EVENTS[i]
         SetEventState(event, inFlight or (availability and event == "UNIT_SPELLCAST_STOP")
-            or (follow and (event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_SUCCEEDED")), true)
+            or (follow and (event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_SUCCEEDED"))
+            or (Switch.pending and (event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_FAILED"
+                or event == "UNIT_SPELLCAST_INTERRUPTED")), true)
     end
     SetEventState("UNIT_SPELLCAST_CHANNEL_STOP", availability, true)
     SetEventState("PLAYER_STOPPED_MOVING", availability)
@@ -2654,6 +2698,62 @@ function API.ClearTalentRunes(configID)
     if store and tonumber(configID) then store[tonumber(configID)] = nil end
     RequestRefresh()
 end
+
+-- The tab's talent loadout table (retail, owner 2026-12-07).
+-- Tracked: a gear link or saved runes.
+function API.IsTracked(configID)
+    return Rules.IsTracked(API.GetTalentGear(configID) ~= nil, API.HasTalentRunes(configID))
+end
+-- The place loadouts that name a talent loadout: { { bucket, index, acts } }.
+function API.TalentUsers(configID)
+    if IS_FOREVER then return {} end
+    return Rules.TalentUsers(API.Buckets(), configID)
+end
+-- Links a talent loadout to another's gear set; false when it has none.
+function API.CopyTalentGear(fromConfigID, toConfigID)
+    local set = API.GetTalentGear(fromConfigID)
+    if not set or tonumber(fromConfigID) == tonumber(toConfigID) then return false end
+    return API.SetTalentGear(toConfigID, set)
+end
+-- Stop Tracking: forgets the gear link and the runes, nothing else (the
+-- Blizzard loadout and the place loadouts naming it stay).
+function API.StopTracking(configID)
+    configID = tonumber(configID)
+    if not configID then return end
+    local store = Runes.Store(false)
+    if store then store[configID] = nil end
+    API.SetTalentGear(configID, nil)
+end
+-- Switch: makes a talent loadout active, changing spec first when it is
+-- another spec's. Returns Rules.SwitchStep's answer, or "failed".
+function API.SwitchToTalentLoadout(specID, configID)
+    specID, configID = tonumber(specID), tonumber(configID)
+    if IS_FOREVER or not (specID and configID) then return "failed" end
+    local current = GetCurrentSpecID()
+    local step = Rules.SwitchStep({
+        inCombat = InCombatLockdown(), currentSpecID = current, targetSpecID = specID,
+        activeConfigID = current and C_ClassTalents.GetLastSelectedSavedConfigID(current) or nil,
+        targetConfigID = configID,
+    })
+    if step == "load" then
+        Switch.Load(specID, configID)
+    elseif step == "spec" then
+        local index
+        local _, _, classID = UnitClass("player")
+        for i = 1, C_SpecializationInfo.GetNumSpecializationsForClassID(classID) or 0 do
+            if C_SpecializationInfo.GetSpecializationInfo(i) == specID then index = i break end
+        end
+        if not index then return "failed" end
+        Switch.pending = { specID = specID, configID = configID }
+        UpdateRequestEvents()
+        if not pcall(C_SpecializationInfo.SetSpecialization, index) then
+            Switch.pending = nil
+            UpdateRequestEvents()
+            return "failed"
+        end
+    end
+    return step
+end
 function API.SetRunesFollowTalents(value)
     SetGen("runesFollowTalents", value and true or false)
     NoteActiveLoadout()
@@ -2739,6 +2839,7 @@ end
 -- this character's loadouts go (other characters keep theirs).
 function API.ResetAll()
     CancelRequests()
+    Switch.pending = nil
     EllesmereUIDB.loadoutManager = nil
     local guid = EllesmereUI.CharGUID()
     if guid then
