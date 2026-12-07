@@ -2260,13 +2260,16 @@ local function OnSpecChanged()
     if step and step ~= "wait" then
         Switch.pending = nil
         UpdateRequestEvents()
-        HideSpecChangeWarning("spec")
+        if Rules.SpecLandPanel(step) ~= "talents" then HideSpecChangeWarning("spec") end
     end
     if step == "load" then
         lastSpecID = specID
         raidPick, raidDismissed = nil, nil
         CancelRequests()
         Switch.landing = picked
+        -- The panel goes on to Changing Talents and stays up until the pick's
+        -- load ends: its own cast, or none (the load can land without one).
+        ShowSpecChangeWarning("talents", ConfigName(picked.configID))
         -- The new spec's talent list can lag its spec event, and the spec
         -- change goes on applying the spec's own last loadout after it (a
         -- load sent meanwhile is accepted and never happens): wait (0.5s at
@@ -2294,6 +2297,7 @@ local function OnSpecChanged()
                 Switch.Load(picked.specID, picked.configID)
             elseif step == "drop" then
                 Switch.landing = nil
+                HideSpecChangeWarning("talents")
             elseif step == "wait" then
                 tries = tries + 1
                 C_Timer.After(0.5, function()

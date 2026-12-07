@@ -374,6 +374,15 @@ function R.WaitWakesOnTimer(kind, reason)
     return kind == "talent" and reason == "availability"
 end
 
+-- The switching panel once Switch's spec event is read: "talents" while the
+-- pick loads (kept up from the spec change through the talent load, as
+-- LoadoutLocker's prompt is), "spec" while the spec still changes, nil to hide.
+function R.SpecLandPanel(step)
+    if step == "load" then return "talents" end
+    if step == "wait" then return "spec" end
+    return nil
+end
+
 function R.SwitchOnSpec(o)
     local cur = o.currentSpecID
     if cur == nil or cur == o.fromSpecID then return "wait" end
