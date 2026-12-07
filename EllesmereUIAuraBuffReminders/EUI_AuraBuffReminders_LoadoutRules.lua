@@ -361,6 +361,19 @@ function R.SwitchLoadStep(o)
     return "wait"
 end
 
+-- A loadout landing with a spec change while Switch heads for another of
+-- that spec's loadouts is only on the way: its runes and gear wait for the
+-- pick (its rune commit blocked the pick's load, trace 2026-12-07).
+function R.SpecLandFollows(o)
+    return not (o.by == "spec" and o.switching)
+end
+
+-- A talent swap waiting on availability also wakes on a timer: its events
+-- (movement, a cast's end, resting) may never fire while you stand still.
+function R.WaitWakesOnTimer(kind, reason)
+    return kind == "talent" and reason == "availability"
+end
+
 function R.SwitchOnSpec(o)
     local cur = o.currentSpecID
     if cur == nil or cur == o.fromSpecID then return "wait" end

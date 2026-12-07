@@ -713,6 +713,11 @@ local function DeferRequest(request, message, combat, waitReason, quiet)
     end
     request.waitReason = combat and "combat" or waitReason or "availability"
     if combat then CombatQueue.Defer(request.kind, RESUME_AFTER_COMBAT[request.kind]) end
+    if Rules.WaitWakesOnTimer(request.kind, request.waitReason) then
+        C_Timer.After(1.0, function()
+            if requests[request.kind] == request and request.waitReason == "availability" then ScheduleRequest(request) end
+        end)
+    end
     -- One line per kind of wait. Combat lines can be muted (EllesmereUI.Print
     -- in raid combat) and quiet waits print nothing; neither may swallow a
     -- later wait's line.
@@ -1651,6 +1656,12 @@ end
 
 OnLoadoutActive = function(by, specID, configID, placeGear)
     if specID and configID then lastActiveBySpec[specID] = configID end
+    -- Switch on its way to another of this spec's loadouts: the one the spec
+    -- change landed on is only passing; the pick's runes and gear follow it.
+    if not Rules.SpecLandFollows({ by = by, switching = Switch.landing ~= nil }) then
+        Switch.Trace(true, ("passing loadout %s: runes and gear wait for the pick"):format(tostring(ConfigName(configID))))
+        return
+    end
     -- Marking the place is Gear Follows Talents' (the settle watch also runs
     -- for runes alone, which must not change how places swap).
     if by ~= "manager" and GearFollowLive() then playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext()) end
@@ -2213,6 +2224,7 @@ end
 -- Loads a talent loadout the player picked on the tab (Switch): a pick of
 -- the player's, so the place's own swap asks before undoing it.
 function Switch.Load(specID, configID)
+    Switch.landing = nil
     playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext())
     local stored = StoreTalentLoadout({ configID = configID, name = ConfigName(configID), specID = specID })
     local request = BeginRequest("talent", stored, EllesmereUI.L("your pick"))
@@ -2254,6 +2266,7 @@ local function OnSpecChanged()
         lastSpecID = specID
         raidPick, raidDismissed = nil, nil
         CancelRequests()
+        Switch.landing = picked
         -- The new spec's talent list can lag its spec event, and the spec
         -- change goes on applying the spec's own last loadout after it (a
         -- load sent meanwhile is accepted and never happens): wait (0.5s at
@@ -2262,6 +2275,7 @@ local function OnSpecChanged()
         local tries = 0
         local function Settled()
             if CommitCastRunning() or TalentLoadBlocker() then return false end
+            if ns.Folio and ns.Folio.applying then return false end
             local ok, sel = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, picked.specID)
             if not ok or not sel then return true end
             return Rules.LoadoutLanded(GetTalentSelection(sel),
@@ -2278,6 +2292,8 @@ local function OnSpecChanged()
                 tries, tostring(listed), tostring(settled), step))
             if step == "load" then
                 Switch.Load(picked.specID, picked.configID)
+            elseif step == "drop" then
+                Switch.landing = nil
             elseif step == "wait" then
                 tries = tries + 1
                 C_Timer.After(0.5, function()
@@ -3031,7 +3047,7 @@ end
 -- this character's loadouts go (other characters keep theirs).
 function API.ResetAll()
     CancelRequests()
-    Switch.pending = nil
+    Switch.pending, Switch.landing = nil, nil
     EllesmereUIDB.loadoutManager = nil
     local guid = EllesmereUI.CharGUID()
     if guid then
