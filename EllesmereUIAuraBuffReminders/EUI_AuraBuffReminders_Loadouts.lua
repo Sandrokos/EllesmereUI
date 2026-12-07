@@ -437,6 +437,13 @@ local function ReadContext(ctx)
     ctx.name = name or EllesmereUI.L("Unknown")
     ctx.difficultyID = difficultyID
     ctx.instanceID = instanceID
+    -- Retail: the game's own word that a delve runs here (its data can
+    -- arrive after you zone in: WALK_IN_DATA_UPDATE looks again).
+    local okDelve, inDelve = false, false
+    if not IS_FOREVER and inInstance and C_PartyInfo and C_PartyInfo.IsDelveInProgress then
+        okDelve, inDelve = pcall(C_PartyInfo.IsDelveInProgress)
+    end
+    ctx.delve = (okDelve and inDelve == true) or false
     return ctx
 end
 
@@ -448,8 +455,9 @@ local function GetCurrentInstanceContext() return ReadContext(contextCache) end
 local function BuildPlaceKey(ctx)
     if not ctx.inInstance then return "world" end
     if not ctx.instanceID then return nil end
+    -- A delve that starts after you zone in is a new place: it gets its check.
     return tostring(ctx.instanceType or "none") .. ":" .. tostring(ctx.instanceID) .. ":" ..
-        tostring(AssignmentDifficulty(ctx.difficultyID) or 0)
+        tostring(AssignmentDifficulty(ctx.difficultyID) or 0) .. (ctx.delve and ":delve" or "")
 end
 
 -- A request's context: the place plus the spec. Either changing ends it.
@@ -1084,6 +1092,7 @@ local function ActivityFor(ctx)
         return nil
     end
     if diff and TIMEWALKING_DIFFICULTIES[diff] then return "tw" end
+    if Rules.IsDelve(kind, diff and DELVE_DIFFICULTIES[diff], ctx.delve) then return "delve" end
     if kind == "party" then
         if diff and MPLUS_DIFFICULTIES[diff] and ctx.instanceID then return "d:" .. ctx.instanceID end
         return nil
@@ -1093,7 +1102,6 @@ local function ActivityFor(ctx)
         if SeasonRaid(ctx.instanceID) then return "raid" end
         return "raidold"
     end
-    if kind == "scenario" then return (diff and DELVE_DIFFICULTIES[diff]) and "delve" or nil end
     if (kind == "arena" or kind == "pvp") and ctx.instanceID then
         return (kind == "arena" and "a:" or "b:") .. PvpMap(kind, ctx.instanceID)
     end
@@ -2218,6 +2226,11 @@ EVENT_HANDLERS.ZONE_CHANGED_NEW_AREA = function()
     RequestRefresh()
 end
 
+-- A delve's data can arrive after the zone events (retail): look again.
+EVENT_HANDLERS.WALK_IN_DATA_UPDATE = function()
+    HandlePossibleInstanceEntry()
+end
+
 EVENT_HANDLERS.CHALLENGE_MODE_START = function()
     CancelRequests()
 end
@@ -2574,6 +2587,7 @@ UpdateRequestEvents = function()
     SetEventState("PLAYER_ENTERING_WORLD", context)
     SetEventState("ZONE_CHANGED_NEW_AREA", context)
     SetEventState("CHALLENGE_MODE_START", context)
+    SetEventState("WALK_IN_DATA_UPDATE", not IS_FOREVER and context)
     -- Raid boss kills: live automation in a season raid (retail).
     local here = not IS_FOREVER and AutomationLive() and GetCurrentInstanceContext()
     SetEventState("ENCOUNTER_END", here and here.inInstance and RB.IsSeasonRaid(here.instanceID) or false)

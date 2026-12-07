@@ -383,6 +383,14 @@ function R.SpecLandPanel(step)
     return nil
 end
 
+-- A delve: a scenario at the Delves difficulty, or one the game reports in
+-- progress (C_PartyInfo.IsDelveInProgress, as LoadoutLocker reads it): the
+-- difficulty can be missing when you zone in.
+function R.IsDelve(kind, delveDifficulty, inProgress)
+    if inProgress then return true end
+    return kind == "scenario" and delveDifficulty and true or false
+end
+
 function R.SwitchOnSpec(o)
     local cur = o.currentSpecID
     if cur == nil or cur == o.fromSpecID then return "wait" end
