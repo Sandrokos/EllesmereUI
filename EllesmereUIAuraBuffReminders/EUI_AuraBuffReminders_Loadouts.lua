@@ -75,7 +75,7 @@ local ACTIVITY_LABELS = {
     tw = "Timewalking", delve = "Delves", pvp = "Battlegrounds",
     world = "Open World", dungeon = "Dungeons", riding = "Riding",
     -- Retail: the season's raids; WoW Forever: every raid.
-    raid = IS_FOREVER and "Raids" or "Season Raids",
+    raid = IS_FOREVER and "Raids" or "All Raids",
 }
 -- WoW Forever's activities in the tab's order (retail's tab lists its own
 -- groups: the season's dungeons, the raids, the arenas and battlegrounds, then
@@ -2573,6 +2573,7 @@ end
 function API.SeasonRaids() return IS_FOREVER and NO_ENTRIES or RB.SeasonRaids() end
 function API.RaidBosses(instanceID) return IS_FOREVER and NO_ENTRIES or RB.Bosses(instanceID) end
 function API.BossAct(instanceID, encounterID) return Rules.BossAct(instanceID, encounterID) end
+function API.IsBossAct(key) return Rules.ParseBossAct(key) ~= nil end
 
 -- The activity of where you are (nil for none), Talent Reminders' read of a
 -- place too: one context read per frame (GetTime() is fixed within a frame).

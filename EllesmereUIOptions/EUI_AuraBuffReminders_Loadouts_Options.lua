@@ -50,6 +50,7 @@ local function Grey(text) return DIM .. tostring(text) .. "|r" end
 local function Red(text) return BAD .. tostring(text) .. "|r" end
 
 local ALL_MPLUS = "__allmplus"
+local ALL_RAIDS = "__allraids"
 local NONE = "__none__"
 
 -- Retail's grouped activities: each group's key prefix, its places and the
@@ -133,8 +134,9 @@ local function BossKeys()
 end
 
 -- The bosses a loadout holds by name in journal order, then any the journal
--- has not named yet.
+-- has not named yet. None under All Raids, which covers them.
 local function BossText(out, acts)
+    if acts.raid then return end
     local seen = {}
     for _, key in ipairs(BossKeys()) do
         seen[key] = true
@@ -348,7 +350,7 @@ ns.CardPulse, ns.CardGlyph, ns.CardRow, ns.CardClassTitle = CardPulse, CardGlyph
 --  activity another loadout of your spec holds can change between opens.
 -------------------------------------------------------------------------------
 local ACTIVITY_TIPS = {
-    raid    = "This season's raids on every difficulty, and any of their bosses with no loadout of its own.",
+    raid    = "This season's raids on every difficulty, every boss included.",
     raidold = "Every other raid, on any difficulty.",
     tw      = "Timewalking dungeons and raids.",
     world   = "Applies when you leave an instance.",
@@ -378,6 +380,8 @@ local function ActivityKeys()
 end
 
 local function True() return true end
+-- The checklists' open sections (all start folded), kept for the session.
+local openSections = {}
 
 -------------------------------------------------------------------------------
 --  The Activities checklist, shared by the Loadout Manager's add row and the
@@ -409,7 +413,39 @@ local function BuildActivityChecklist(parent, w, level, spec)
         end
         return keys
     end
+    -- All Raids is the season raids' own activity ("raid"), which covers every
+    -- boss holding no loadout of its own: a boss reads ticked while the loadout
+    -- covers it. Unticking one under All Raids leaves All Raids and names the
+    -- others; naming every boss is All Raids again.
+    local function RaidBosses()
+        local keys = {}
+        if spec.bosses and not FOREVER then
+            for _, k in ipairs(BossKeys()) do
+                if not Locked(k) then keys[#keys + 1] = k end
+            end
+        end
+        return keys
+    end
+    local function IsBoss(key) return spec.bosses and LM.IsBossAct(key) end
+    local function SetBoss(key, on)
+        local bosses = RaidBosses()
+        if not on and spec.get("raid") and not Locked("raid") then
+            spec.set("raid", false)
+            for _, k in ipairs(bosses) do spec.set(k, true) end
+        end
+        spec.set(key, on)
+        if not on or Locked("raid") then return end
+        for _, k in ipairs(bosses) do
+            if not spec.get(k) then return end
+        end
+        spec.set("raid", true)
+        for _, k in ipairs(bosses) do spec.set(k, false) end
+    end
     local function Get(key)
+        if key == ALL_RAIDS then return spec.get("raid") and true or false end
+        if IsBoss(key) then
+            return (spec.get(key) or (spec.get("raid") and not Locked(key))) and true or false
+        end
         local g = GROUP_BY_ALL[key]
         if not g then return spec.get(key) and true or false end
         local keys = Unlocked(g)
@@ -419,6 +455,13 @@ local function BuildActivityChecklist(parent, w, level, spec)
         return #keys > 0
     end
     local function Set(key, on)
+        if key == ALL_RAIDS then
+            if Locked("raid") then return end
+            spec.set("raid", on)
+            for _, k in ipairs(RaidBosses()) do spec.set(k, false) end
+            return
+        end
+        if IsBoss(key) then SetBoss(key, on) return end
         local g = GROUP_BY_ALL[key]
         if not g then spec.set(key, on) return end
         for _, k in ipairs(Unlocked(g)) do spec.set(k, on) end
@@ -444,8 +487,8 @@ local function BuildActivityChecklist(parent, w, level, spec)
         end
         -- A group: its header, its "All" entry, then its places.
         local function Group(g, header, tooltip)
-            items[#items + 1] = { isHeader = true, label = header, tooltip = tooltip }
-            items[#items + 1] = { key = g.all, label = g.allLabel, excludeFromSummaryFn = True,
+            items[#items + 1] = { isHeader = true, label = header, tooltip = tooltip, collapsible = true }
+            items[#items + 1] = { key = g.all, label = g.allLabel, excludeFromSummaryFn = True, keepVisible = true,
                 lockedFn = function()
                     local keys = Unlocked(g)
                     if #keys == 0 then return true end
@@ -461,25 +504,25 @@ local function BuildActivityChecklist(parent, w, level, spec)
             for _, e in ipairs(g.list()) do items[#items + 1] = Item(g.prefix .. e.id, e.name) end
         end
         Group(GROUPS[1], "Mythic+ Dungeons", spec.mplusTip or "On Mythic and in keys. Normal and Heroic runs swap nothing.")
-        -- Raids: the season's, (the Loadout Manager's own list) each season
-        -- raid's bosses nested under its name, then every other raid last, so
-        -- the season raids never read as old ones.
-        items[#items + 1] = { isHeader = true, label = "Raids" }
-        items[#items + 1] = Item("raid", LM.ActivityLabel("raid"))
+        -- Raids (owner 2026-12-07): All Raids, then (the Loadout Manager's own
+        -- list) each season raid's bosses nested under its name. Old Raids
+        -- left the list; a loadout that holds it keeps it.
+        items[#items + 1] = { isHeader = true, label = "Raids", collapsible = spec.bosses or nil }
+        local allRaids = Item("raid", LM.ActivityLabel("raid"))
+        allRaids.key, allRaids.excludeFromSummaryFn, allRaids.keepVisible = ALL_RAIDS, True, true
+        items[#items + 1] = allRaids
         if spec.bosses then
             for _, raid in ipairs(LM.SeasonRaids()) do
                 local bosses = LM.RaidBosses(raid.id)
                 items[#items + 1] = { isHeader = true, label = raid.name, indent = BOSS_INDENT,
                     tooltip = #bosses == 0 and "Its bosses show once the Encounter Journal has loaded them." or nil }
                 for _, b in ipairs(bosses) do
-                    local item = Item(LM.BossAct(raid.id, b.encounterID), b.name,
-                        "Only this boss. Bosses without a loadout of their own use the Season Raids loadout.")
+                    local item = Item(LM.BossAct(raid.id, b.encounterID), b.name, "Only this boss.")
                     item.indent = BOSS_INDENT
                     items[#items + 1] = item
                 end
             end
         end
-        items[#items + 1] = Item("raidold", LM.ActivityLabel("raidold"))
         Group(GROUPS[2], "Arenas")
         Group(GROUPS[3], "Battlegrounds")
         items[#items + 1] = { isHeader = true, label = "Other" }
@@ -503,7 +546,7 @@ local function BuildActivityChecklist(parent, w, level, spec)
     return EllesmereUI.BuildVisOptsCBDropdown(parent, w, level, Items, Get, Set, nil,
         spec.maxVisible or 14, false, false, nil,
         { emptyLabel = spec.emptyLabel or "Select Activities", noAllLabel = true, dimLocked = true,
-          summaryFn = Summary,
+          summaryFn = Summary, openSections = openSections,
           undo = (spec.undo == false) and false or "list",
           undoDeep = spec.undoDeep, undoAfter = spec.undoAfter })
 end

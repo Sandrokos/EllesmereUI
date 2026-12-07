@@ -157,6 +157,8 @@ end
 --  empty label stay.
 --  opts.summaryFn: returns the button's text for the checked rows (nil = the
 --  default summary), for a list whose groups read better collapsed.
+--  item.collapsible (a header): its section folds, all but item.keepVisible
+--  rows; opts.openSections keeps the open ones by label (all start folded).
 --  opts.disabled (fn) + disabledTooltip/rawTooltip/requireState (as
 --  ResolveDisabledTip): greyed and click-blocked while it answers true, the
 --  reason on hover, re-checked with the page's widgets.
@@ -310,6 +312,24 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
     -- menu out again for the new items: rows come from per-kind pools (AcquireRow),
     -- and the ones a layout leaves unused are hidden.
     local menuStale
+    -- Opt-in folding sections: a header with item.collapsible opens and closes
+    -- the rows under it, up to the next header that is collapsible or not
+    -- indented, all but those marked item.keepVisible (a group's "All" entry).
+    -- Sections start folded; opts.openSections (open ones by header label)
+    -- keeps them across builds, else the dropdown keeps its own.
+    local openSections = opts.openSections or {}
+    local relayout, Relayout
+    local function FoldedRows()
+        local folded, inFold = {}, false
+        for _, item in ipairs(items) do
+            if item.isHeader and (item.collapsible or not item.indent or item.indent == 0) then
+                inFold = false
+            end
+            if inFold and not item.keepVisible and not item.isTopAction then folded[item] = true end
+            if item.isHeader and item.collapsible then inFold = not openSections[item.label] end
+        end
+        return folded
+    end
     local ITEM_H = 28
     local HDR_H = 22
     -- _allRows: { frame, isHeader, label(string), height } per laid-out row.
@@ -464,8 +484,9 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
         local TOP_H = (#topActions > 0) and (#topActions * ITEM_H + 7) or 0
         local checkableCount = 0
         local contentH = 8
+        local folded = FoldedRows()
         for _, item in ipairs(items) do
-            if item.isTopAction then -- rendered above the search box
+            if item.isTopAction or folded[item] then -- above the search box, or folded away
             elseif item.isHeader then contentH = contentH + HDR_H
             else contentH = contentH + ITEM_H; checkableCount = checkableCount + 1 end
         end
@@ -489,7 +510,8 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
         menu:SetSize(ddW, menuH)
         menu:ClearAllPoints()
         menu:SetPoint("TOPLEFT", ddBtn, "BOTTOMLEFT", 0, -2)
-        menu:Hide()
+        -- A section opening or closing lays the shown list out again in place.
+        if not relayout then menu:Hide() end
         if firstBuild then
             -- Controller cursor: the list blocks what is under it but is not a stop itself;
             -- Cancel clicks the dropdown button (it toggles the list closed).
@@ -722,8 +744,8 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
         menu._rows = _allRows
         for _, item in ipairs(items) do
             -- Top-action items render above the search box, never here.
-            if item.isTopAction then -- luacheck: ignore (intentional empty)
-            -- Header/divider items: non-interactive label
+            if item.isTopAction or folded[item] then -- luacheck: ignore (intentional empty)
+            -- Header/divider items: a label (a folding section's opens and closes it)
             elseif item.isHeader then
                 local hdrH = HDR_H
                 local hdr = AcquireRow("hdr", MakeHeaderRow)
@@ -765,6 +787,48 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
                     hdr:SetScript("OnEnter", nil)
                     hdr:SetScript("OnLeave", nil)
                     hdr:EnableMouse(false)
+                end
+                -- Opt-in fold (item.collapsible): brighter, an arrow at its
+                -- right (down while open), a click opens or closes it.
+                local fold = hdr._fold
+                if item.collapsible then
+                    if not fold then
+                        fold = hdr:CreateTexture(nil, "ARTWORK")
+                        fold:SetTexture(EllesmereUI.ICONS_PATH .. "eui-arrow.png")
+                        fold:SetSize(18, 18)
+                        fold:SetPoint("RIGHT", hdr, "RIGHT", -6, 0)
+                        hdr._fold = fold
+                    end
+                    local open = openSections[item.label] and true or false
+                    fold:SetRotation(open and 0 or math.pi / 2)
+                    fold:SetVertexColor(1, 1, 1, 0.6)
+                    fold:Show()
+                    if not item.rightLabel then hdrLine:SetPoint("RIGHT", fold, "LEFT", -2, 0) end
+                    local lbl = hdr._lbl
+                    lbl:SetFont(fontPath, 11, "")
+                    lbl:SetTextColor(0.75, 0.75, 0.75, 1)
+                    hdr:EnableMouse(true)
+                    hdr:SetScript("OnEnter", function()
+                        lbl:SetTextColor(1, 1, 1, 1)
+                        fold:SetVertexColor(1, 1, 1, 1)
+                        if item.tooltip then EllesmereUI.ShowWidgetTooltip(hdr, item.tooltip) end
+                    end)
+                    hdr:SetScript("OnLeave", function()
+                        lbl:SetTextColor(0.75, 0.75, 0.75, 1)
+                        fold:SetVertexColor(1, 1, 1, 0.6)
+                        EllesmereUI.HideWidgetTooltip()
+                    end)
+                    hdr:SetScript("OnMouseUp", function(_, button)
+                        if button ~= "LeftButton" then return end
+                        openSections[item.label] = (not open) or nil
+                        EllesmereUI.HideWidgetTooltip()
+                        Relayout()
+                    end)
+                else
+                    if fold then fold:Hide() end
+                    hdr._lbl:SetFont(fontPath, 10, "")
+                    hdr._lbl:SetTextColor(0.5, 0.5, 0.5, 1)
+                    hdr:SetScript("OnMouseUp", nil)
                 end
                 _allRows[#_allRows + 1] = { frame = hdr, isHeader = true, label = item.label, height = hdrH }
                 yOff = yOff - hdrH
@@ -1319,6 +1383,23 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
             EllesmereUI.TrackOverlay(menu)
         end
         ddBtn._ddMenu = menu
+    end
+
+    -- The shown list laid out again after a section opened or closed: the
+    -- same place, the same scroll where it still reaches.
+    Relayout = function()
+        if not (menu and menu:IsShown()) then return end
+        local scroll = sf:GetVerticalScroll()
+        relayout, menuStale = true, true
+        EnsureMenu()
+        relayout = nil
+        for _, r in ipairs(_allRows) do
+            if r.frame._updateCheck then r.frame._updateCheck() end
+            if r.frame._updateLocked then r.frame._updateLocked() end
+        end
+        EllesmereUI.SeatDropdownMenu(menu)
+        sf:SetVerticalScroll(math.min(scroll, math.max(0, child:GetHeight() - sf:GetHeight())))
+        UpdateCBThumb()
     end
 
     local function ApplyNormal()
