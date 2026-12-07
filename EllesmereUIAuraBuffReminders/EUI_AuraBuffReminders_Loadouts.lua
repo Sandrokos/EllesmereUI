@@ -1118,9 +1118,10 @@ local function HeldIn(key, act)
 end
 -- The loadout that applies to an activity: the current bucket's, or on WoW
 -- Forever the shared bucket's where the spec group holds none.
-local function LoadoutFor(act)
+local function LoadoutFor(act, bucket)
     if not act then return nil end
-    local lo = HeldIn(BucketKey(), act)
+    bucket = bucket or BucketKey()
+    local lo = HeldIn(bucket, act)
     if not lo and IS_FOREVER then lo = HeldIn(SHARED_BUCKET, act) end
     -- Retail: a place with none of its own takes its category's default (the
     -- Mythic+ default: this season's dungeons only).
@@ -1130,8 +1131,24 @@ local function LoadoutFor(act)
         end
         return false
     end)
-    if def then lo = HeldIn(BucketKey(), def) end
+    if def then lo = HeldIn(bucket, def) end
     return lo
+end
+-- Retail: another spec's loadout for an activity your spec holds nothing
+-- for (its own or its category default), when it brings talents: the spec
+-- and the loadout, or nil. The open world and Riding are no content.
+function Switch.OtherSpecFor(act)
+    if IS_FOREVER or not act or act == "world" or act == "riding" then return nil end
+    local current = GetCurrentSpecID()
+    local specs, found = {}, {}
+    for _, spec in ipairs(GetSpecList()) do
+        local lo = spec.id ~= current and LoadoutFor(act, spec.id) or nil
+        local talent = lo and type(lo.talent) == "table" and tonumber(lo.talent.configID) and true or false
+        specs[#specs + 1] = { id = spec.id, talent = talent }
+        found[spec.id] = lo
+    end
+    local pick = Rules.OtherSpecPick({ own = LoadoutFor(act) ~= nil, current = current, specs = specs })
+    if pick then return pick, found[pick] end
 end
 -- WoW Forever: the other spec group's loadout that brings its talents to an
 -- activity (entering switches to that group). Asked only where LoadoutFor
@@ -1629,9 +1646,10 @@ end
 -- click outside skips the swap until the next one. A newer prompt, new
 -- intent (CancelRequests) or the mode leaving Ask closes an open one without
 -- an answer.
-local function ShowSwapPrompt(where, setName, talentStored, onYes)
+local function ShowSwapPrompt(where, setName, talentStored, onYes, specName)
     CloseSwapPrompt()
     local lines = {}
+    if specName then lines[#lines + 1] = EllesmereUI.Lf("Spec: %s", Hi(specName)) end
     if setName then lines[#lines + 1] = EllesmereUI.Lf("Gear: %s", Hi(setName)) end
     if talentStored then
         lines[#lines + 1] = EllesmereUI.Lf("Talents: %s", Hi(TalentDisplayName(talentStored) or "?"))
@@ -1972,6 +1990,25 @@ CheckAndSwap = function(gearOnly, confirmed)
             tostring(held and held.gear), tostring(talentStored and TalentDisplayName(talentStored)),
             tostring(setName), tostring(Gen("askBeforeSwap"))))
     end
+    -- Your spec holds nothing here, another spec does: always ask (a spec
+    -- change), then Switch to it, the place's gear following.
+    if not confirmed and not gearOnly and not IS_FOREVER and Gen("talentEnabled") then
+        local act = ActivityFor(ctx)
+        local otherSpec, otherLo = nil, nil
+        if not PlaceLoadoutFor(ctx, act) then otherSpec, otherLo = Switch.OtherSpecFor(act) end
+        Switch.Trace(true, ("other spec: %s (%s)"):format(tostring(otherSpec),
+            tostring(otherLo and otherLo.talent and otherLo.talent.name)))
+        if otherSpec then
+            local key = BuildAutoInstanceKey(ctx)
+            local where = ctx.inInstance and ctx.name or ActivityLabel(act)
+            local configID, placeGear = tonumber(otherLo.talent.configID), otherLo.gear
+            ShowSwapPrompt(where, placeGear, otherLo.talent, function()
+                if key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
+                API.SwitchToTalentLoadout(otherSpec, configID, placeGear)
+            end, SpecName(otherSpec))
+            return
+        end
+    end
     -- Nothing assigned here: silent (most places have nothing assigned).
     if not setName and not talentStored then return end
 
@@ -2257,12 +2294,19 @@ end
 
 -- Loads a talent loadout the player picked on the tab (Switch): a pick of
 -- the player's, so the place's own swap asks before undoing it.
-function Switch.Load(specID, configID)
+function Switch.Load(specID, configID, placeGear)
     Switch.landing = nil
+    -- An offer from a place another spec holds: that place's gear too.
+    if placeGear and Gen("gearEnabled") and GearNeedsSwap(placeGear) then
+        local gearRequest = BeginRequest("gear", placeGear, EllesmereUI.L("your pick"))
+        gearRequest.manual = true
+        TryEquipSet(gearRequest)
+    end
     playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext())
     local stored = StoreTalentLoadout({ configID = configID, name = ConfigName(configID), specID = specID })
     local request = BeginRequest("talent", stored, EllesmereUI.L("your pick"))
     request.manual = true
+    request.placeGear = placeGear
     Switch.Trace(true, ("load %s (config %s, spec %s)"):format(tostring(stored.name), tostring(configID), tostring(specID)))
     TryLoadTalentLoadout(request)
 end
@@ -2328,7 +2372,7 @@ local function OnSpecChanged()
             Switch.Trace(true, ("wait for the new spec: try %d, listed %s, settled %s -> %s"):format(
                 tries, tostring(listed), tostring(settled), step))
             if step == "load" then
-                Switch.Load(picked.specID, picked.configID)
+                Switch.Load(picked.specID, picked.configID, picked.placeGear)
             elseif step == "drop" then
                 Switch.landing = nil
                 HideSpecChangeWarning("talents")
@@ -2961,7 +3005,7 @@ function API.StopTracking(configID)
 end
 -- Switch: makes a talent loadout active, changing spec first when it is
 -- another spec's. Returns Rules.SwitchStep's answer, or "failed".
-function API.SwitchToTalentLoadout(specID, configID)
+function API.SwitchToTalentLoadout(specID, configID, placeGear)
     specID, configID = tonumber(specID), tonumber(configID)
     if IS_FOREVER or not (specID and configID) then return "failed" end
     local current = GetCurrentSpecID()
@@ -2973,7 +3017,7 @@ function API.SwitchToTalentLoadout(specID, configID)
     Switch.Trace(true, ("Switch: spec %s -> %s, config %s -> %s"):format(tostring(current), tostring(specID),
         tostring(configID), tostring(step)))
     if step == "load" then
-        Switch.Load(specID, configID)
+        Switch.Load(specID, configID, placeGear)
     elseif step == "spec" then
         local index
         local _, _, classID = UnitClass("player")
@@ -2981,7 +3025,7 @@ function API.SwitchToTalentLoadout(specID, configID)
             if C_SpecializationInfo.GetSpecializationInfo(i) == specID then index = i break end
         end
         if not index then return "failed" end
-        local pending = { specID = specID, configID = configID, fromSpecID = current }
+        local pending = { specID = specID, configID = configID, fromSpecID = current, placeGear = placeGear }
         Switch.pending = pending
         UpdateRequestEvents()
         -- A spec change that never lands (refused without a cast, or a cast

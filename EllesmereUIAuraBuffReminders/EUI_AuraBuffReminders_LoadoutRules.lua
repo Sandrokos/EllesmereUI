@@ -391,6 +391,17 @@ function R.IsDelve(kind, delveDifficulty, inProgress)
     return kind == "scenario" and delveDifficulty and true or false
 end
 
+-- A place your spec holds nothing for: the first other spec (in spec order)
+-- whose loadout there brings talents, or nil (owner 2026-12-07: any spec's
+-- loadout counts, for all content).
+function R.OtherSpecPick(o)
+    if o.own then return nil end
+    for _, spec in ipairs(o.specs or {}) do
+        if spec.id ~= o.current and spec.talent then return spec.id end
+    end
+    return nil
+end
+
 function R.SwitchOnSpec(o)
     local cur = o.currentSpecID
     if cur == nil or cur == o.fromSpecID then return "wait" end
