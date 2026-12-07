@@ -21,8 +21,11 @@ local FAILURES = {
     full = "The Equipment Manager is full.",
 }
 
+local UpdateButton -- forward: the talent panel's button (below)
+
 local function Save(configID, asNew)
     local ok, result = LM.SaveGearForLoadout(configID, asNew)
+    if UpdateButton then UpdateButton() end
     if ok then
         Print(EllesmereUI.Lf("Gear saved to %s.", result), "info")
     else
@@ -55,28 +58,46 @@ function LM.PromptSaveGear(configID)
 end
 
 -------------------------------------------------------------------------------
---  The talent panel's button, under its loadout dropdown. Shown while the
---  Loadout Manager is on.
+--  The talent panel's button, in the bottom bar between the search box and
+--  Apply Changes (owner 2026-12-07). Shown while the Loadout Manager is on;
+--  it reads "Update Gear" once the selected loadout has a set linked.
 -------------------------------------------------------------------------------
-local button
+local button, buttonLabel
+-- What can change the selected loadout or its link while the panel shows.
+local WATCH_EVENTS = { "TRAIT_CONFIG_LIST_UPDATED", "TRAIT_CONFIG_UPDATED", "ACTIVE_COMBAT_CONFIG_CHANGED",
+    "SELECTED_LOADOUT_CHANGED", "PLAYER_SPECIALIZATION_CHANGED" }
+local watcher = CreateFrame("Frame")
 
-local function UpdateButton()
+UpdateButton = function()
     if not button then return end
     button:SetShown(LM.DB().enabled and true or false)
+    if buttonLabel then
+        local configID = ActiveConfigID()
+        local linked = configID and LM.GetTalentGear(configID) ~= nil
+        buttonLabel:SetText(EllesmereUI.L(linked and "Update Gear" or "Save Gear"))
+    end
 end
+watcher:SetScript("OnEvent", function() UpdateButton() end)
 
 local function CreateButton()
     local talents = PlayerSpellsFrame and PlayerSpellsFrame.TalentsFrame
     local dropdown = talents and talents.LoadSystem and talents.LoadSystem.Dropdown
     if button or not dropdown then return end
     button = CreateFrame("Button", nil, talents)
-    -- Under the dropdown (owner 2026-12-07): the bottom bar is 82 high with
-    -- the 30-high dropdown centred in it, leaving ~26 below; to its right the
-    -- search box starts 20 after the load system, so a button there covers it.
-    -- Centred under it, in the accent style (owner 2026-12-07: the plain dark
-    -- button was hard to see on the talent panel's dark bar).
+    -- Centred in the gap between the search box and Apply Changes, on their
+    -- row (owner 2026-12-07); under the dropdown where either is missing. In
+    -- the accent style: the plain dark button was hard to see on the bar.
     button:SetSize(120, 22)
-    button:SetPoint("TOP", dropdown, "BOTTOM", 0, -2)
+    local search, apply = talents.SearchBox, talents.ApplyButton
+    if search and apply then
+        local gap = CreateFrame("Frame", nil, talents)
+        gap:SetHeight(1)
+        gap:SetPoint("LEFT", search, "RIGHT", 0, 0)
+        gap:SetPoint("RIGHT", apply, "LEFT", 0, 0)
+        button:SetPoint("CENTER", gap, "CENTER", 0, 0)
+    else
+        button:SetPoint("TOP", dropdown, "BOTTOM", 0, -2)
+    end
     button:SetFrameLevel(dropdown:GetFrameLevel() + 2)
     local eg = EllesmereUI.ELLESMERE_GREEN
     local ACCENT = {
@@ -88,6 +109,7 @@ local function CreateButton()
         LM.PromptSaveGear(ActiveConfigID())
     end)
     if label then label:SetWordWrap(false) end
+    buttonLabel = label
     button:HookScript("OnEnter", function(self)
         local configID = ActiveConfigID()
         local set = configID and LM.GetTalentGear(configID)
@@ -95,7 +117,14 @@ local function CreateButton()
         EllesmereUI.ShowWidgetTooltip(self, tip)
     end)
     button:HookScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
-    talents:HookScript("OnShow", UpdateButton)
+    talents:HookScript("OnShow", function()
+        for _, event in ipairs(WATCH_EVENTS) do watcher:RegisterEvent(event) end
+        UpdateButton()
+    end)
+    talents:HookScript("OnHide", function() watcher:UnregisterAllEvents() end)
+    if talents:IsShown() then
+        for _, event in ipairs(WATCH_EVENTS) do watcher:RegisterEvent(event) end
+    end
     UpdateButton()
 end
 
