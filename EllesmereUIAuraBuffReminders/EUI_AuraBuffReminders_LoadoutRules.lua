@@ -350,6 +350,13 @@ function R.DefaultKeyOf(act)
     return kind and ("def:" .. kind) or nil
 end
 
+-- Whether a talent loadout row is the one loaded now: only in the spec you
+-- are in (another spec's last-selected loadout is not loaded).
+function R.LoadoutActive(rowSpecID, currentSpecID, activeConfigID, configID)
+    return rowSpecID ~= nil and rowSpecID == currentSpecID and activeConfigID ~= nil
+        and activeConfigID == configID
+end
+
 -- The default key the engine falls back to on entering a place: DefaultKeyOf,
 -- except that the Mythic+ default covers this season's dungeons only
 -- (isSeasonDungeon(instanceID)); another dungeon on Mythic swaps nothing.

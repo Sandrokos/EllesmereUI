@@ -129,6 +129,7 @@
 %s yd
 %s's Birth Day
 %s's Birth Month
+%s, then %s
 (%1$d Chest)
 (%1$d active)
 (Active)
@@ -681,7 +682,6 @@ Custom Text
 Customizing Unlock Mode: %s (changes apply only to this group's specs)
 Cycle through overlapping elements.
 DEAD
-DON'T MOVE - CHANGING TALENTS
 DPS
 DPS in the group.
 DPS spots still open.
@@ -764,6 +764,7 @@ Do you want to continue?
 Dodge
 Does not stack with Arcane Intellect, Arcane Brilliance and Incense Candle.
 Does not stack with Divine Spirit and Prayer of Spirit.
+Don't move until it finishes.
 Done
 Dps
 Drag a bar to reorder or move to another group
@@ -2282,7 +2283,6 @@ Vol'dun
 W Match
 W Matched
 WARNING: Frame positions may be off.
-Wait until the loadout finishes.
 Waning Crescent
 Waning Gibbous
 Want only the cast sound? Leave this bar empty and set Interrupt Spell below.

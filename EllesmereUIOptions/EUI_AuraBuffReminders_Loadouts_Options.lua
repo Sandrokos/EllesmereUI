@@ -1240,7 +1240,8 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             elseif #loadouts == 0 and autoOpened[key] and cardOpen[key] then
                 cardOpen[key], autoOpened[key] = nil, nil
             end
-            local active = LM.ActiveTalentConfig(specID)
+            -- Only your spec has a loaded loadout: another spec's last pick can be switched to.
+            local function IsActive(configID) return LM.IsLoadoutActive(specID, configID) end
             local _, specName, _, icon, _, classFile, className = GetSpecializationInfoByID(specID)
             local class = classFile or playerClass
             local desc
@@ -1266,7 +1267,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
                     end
                     cy = cy - BuildTableHead(cy)
                     for i, lo in ipairs(loadouts) do
-                        cy = cy - BuildTalentRow(specID, lo, cy, i % 2 == 0, lo.configID == active)
+                        cy = cy - BuildTalentRow(specID, lo, cy, i % 2 == 0, IsActive(lo.configID))
                     end
                     return cy
                 end }

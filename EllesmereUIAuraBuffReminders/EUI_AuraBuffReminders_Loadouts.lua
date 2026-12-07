@@ -308,50 +308,86 @@ local function SpecName(specID)
     return EllesmereUI.Lf("Spec %s", tostring(specID))
 end
 
--- The DON'T MOVE panel shown while a talent loadout loads.
+-- The switching panel: shown while a talent loadout loads ("talents") and
+-- while the tab's Switch changes spec ("spec"). An EllesmereUI popup's look
+-- (owner 2026-12-07): the popup body and rounded border, a white title, the
+-- accent's "don't move" line and a bar that fills with the cast. f.kind is
+-- what it shows for, so one kind's end never hides the other's.
 local warningFrame = nil
-HideSpecChangeWarning = function()
-    if warningFrame then warningFrame:Hide() end
+HideSpecChangeWarning = function(kind)
+    local f = warningFrame
+    if f and (kind == nil or f.kind == kind) then f:Hide() end
 end
 
-local function ShowSpecChangeWarning()
+local function ShowSpecChangeWarning(kind, detail)
     if not Gen("specWarning") then return end
+    kind = kind or "talents"
     local f = warningFrame
     if not f then
+        local W, H = 380, 96
         f = CreateFrame("Frame", nil, UIParent)
         f:SetFrameStrata("FULLSCREEN_DIALOG")
-        f:SetSize(560, 92)
+        f:SetSize(W, H)
         f:SetPoint("CENTER", UIParent, "CENTER", 0, 170)
-        f.title = f:CreateFontString(nil, "OVERLAY")
-        f.title:SetPoint("CENTER", f, "CENTER", 0, 13)
-        f.subtitle = f:CreateFontString(nil, "OVERLAY")
-        f.subtitle:SetPoint("TOP", f.title, "BOTTOM", 0, -6)
-
-        -- Styled with the parent's primitives so it follows the active theme.
-        local bgc = EllesmereUI.DARK_BG
+        f:EnableMouse(false)
         local bg = f:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
-        bg:SetColorTexture(bgc.r, bgc.g, bgc.b, 0.92)
-        EllesmereUI.MakeBorder(f, 1, 1, 1, 0.08)
-        local line = f:CreateTexture(nil, "OVERLAY")
-        line:SetPoint("BOTTOMLEFT", 1, 1)
-        line:SetPoint("BOTTOMRIGHT", -1, 1)
-        line:SetHeight(2)
-        f.accentLine = line
+        bg:SetColorTexture(0.077, 0.068, 0.058, 0.96)
+        local bc = EllesmereUI.BORDER_COLOR or { r = 1, g = 1, b = 1 }
+        EllesmereUI.MakeRoundedBorder(f, bc.r, bc.g, bc.b, 0.15, bg)
+
+        f.title = f:CreateFontString(nil, "OVERLAY")
+        f.title:SetPoint("TOP", f, "TOP", 0, -18)
+        f.title:SetWidth(W - 40)
+        f.title:SetWordWrap(false)
+        f.detail = f:CreateFontString(nil, "OVERLAY")
+        f.detail:SetPoint("TOP", f.title, "BOTTOM", 0, -6)
+        f.detail:SetWidth(W - 40)
+        f.detail:SetWordWrap(false)
+        f.subtitle = f:CreateFontString(nil, "OVERLAY")
+        f.subtitle:SetPoint("BOTTOM", f, "BOTTOM", 0, 20)
+        f.subtitle:SetWidth(W - 40)
+        f.subtitle:SetWordWrap(false)
+
+        -- The cast's progress: a thin track along the bottom edge.
+        local track = f:CreateTexture(nil, "ARTWORK")
+        track:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 10)
+        track:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 10)
+        track:SetHeight(3)
+        track:SetColorTexture(1, 1, 1, 0.08)
+        local fill = f:CreateTexture(nil, "OVERLAY")
+        fill:SetPoint("TOPLEFT", track, "TOPLEFT", 0, 0)
+        fill:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 0, 0)
+        fill:SetWidth(0.01)
+        f.track, f.fill = track, fill
+        f:SetScript("OnUpdate", function(self)
+            local ok, _, _, _, startMS, endMS = pcall(UnitCastingInfo, "player")
+            local frac = 0
+            if ok and type(startMS) == "number" and type(endMS) == "number" and not issecretvalue(startMS)
+                and not issecretvalue(endMS) and endMS > startMS then
+                frac = math.min(1, math.max(0, (GetTime() * 1000 - startMS) / (endMS - startMS)))
+            end
+            self.fill:SetWidth(math.max(0.01, (self.track:GetWidth() or 0) * frac))
+        end)
 
         f:Hide()
         warningFrame = f
     end
 
     -- Font and accent are read per show, so a change since the last one lands.
-    EllesmereUI.ApplyModuleFont(f.title, nil, 26)
-    EllesmereUI.ApplyModuleFont(f.subtitle, nil, 16)
+    f.kind = kind
+    EllesmereUI.ApplyModuleFont(f.title, nil, 18)
+    EllesmereUI.ApplyModuleFont(f.detail, nil, 13)
+    EllesmereUI.ApplyModuleFont(f.subtitle, nil, 12)
     local ar, ag, ab = EllesmereUI.GetAccentColor()
-    f.accentLine:SetColorTexture(ar, ag, ab, 0.9)
-    f.title:SetTextColor(1, 0.12, 0.08, 1)
+    local dim = EllesmereUI.TEXT_DIM or { r = 0.6, g = 0.6, b = 0.6, a = 1 }
+    f.title:SetTextColor(1, 1, 1, 1)
+    f.detail:SetTextColor(dim.r, dim.g, dim.b, dim.a or 1)
     f.subtitle:SetTextColor(ar, ag, ab, 1)
-    f.title:SetText(EllesmereUI.L("DON'T MOVE - CHANGING TALENTS"))
-    f.subtitle:SetText(EllesmereUI.L("Wait until the loadout finishes."))
+    f.fill:SetColorTexture(ar, ag, ab, 0.95)
+    f.title:SetText(EllesmereUI.L(kind == "spec" and "Changing Specialization" or "Changing Talents"))
+    f.detail:SetText(detail or "")
+    f.subtitle:SetText(EllesmereUI.L("Don't move until it finishes."))
     f:Show()
 end
 
@@ -550,7 +586,7 @@ end
 FinishRequest = function(request)
     if not request or requests[request.kind] ~= request then return end
     requests[request.kind] = nil
-    if request.kind == "talent" then HideSpecChangeWarning() end
+    if request.kind == "talent" then HideSpecChangeWarning("talents") end
     UpdateRequestEvents()
 end
 
@@ -1242,7 +1278,7 @@ local function TalentCommitFailed(request, configID)
     request.commitFailed = true
     if request.callingLoad then return end
     request.inFlight = nil
-    HideSpecChangeWarning()
+    HideSpecChangeWarning("talents")
     DeferRequest(request, EllesmereUI.L("The talent change was interrupted."), InCombatLockdown())
 end
 
@@ -1270,10 +1306,10 @@ local function TalentCastEvent(event, unit, castGUID, spellID)
         end
         request.commitCastGUID = castGUID
         request.casting = true
-        if not request.callingLoad then ShowSpecChangeWarning() end
+        if not request.callingLoad then ShowSpecChangeWarning("talents", TalentDisplayName(request.value)) end
     elseif request.commitCastGUID and request.commitCastGUID == castGUID then
         request.casting = nil
-        HideSpecChangeWarning()
+        HideSpecChangeWarning("talents")
         if event == "UNIT_SPELLCAST_SUCCEEDED" then
             request.commitCastSucceeded = true
             request.commitSignal = true
@@ -1354,11 +1390,11 @@ local function TryActivateSpecGroup(request)
     if not RequestIsCurrent(request) then return end
     if not okCall or request.commitFailed then
         request.inFlight = nil
-        HideSpecChangeWarning()
+        HideSpecChangeWarning("talents")
         DeferRequest(request, EllesmereUI.Lf("Could not load talent loadout %s.", Bad(loadout.name)))
         return
     end
-    if request.casting then ShowSpecChangeWarning() end
+    if request.casting then ShowSpecChangeWarning("talents", TalentDisplayName(request.value)) end
     if request.reason then
         Announce(EllesmereUI.Lf("Loading talent loadout %1$s (%2$s).", Hi(loadout.name), request.reason))
     else
@@ -1448,11 +1484,11 @@ TryLoadTalentLoadout = function(request)
     if not RequestIsCurrent(request) then return end
     if not okLoad or request.commitFailed then
         request.inFlight = nil
-        HideSpecChangeWarning()
+        HideSpecChangeWarning("talents")
         DeferRequest(request, EllesmereUI.Lf("Could not load talent loadout %s.", Bad(loadout.name)))
         return
     end
-    if request.casting then ShowSpecChangeWarning() end
+    if request.casting then ShowSpecChangeWarning("talents", TalentDisplayName(request.value)) end
     if request.reason then
         Announce(EllesmereUI.Lf("Loading talent loadout %1$s (%2$s).", Hi(loadout.name), request.reason))
     else
@@ -2155,6 +2191,7 @@ local function OnSpecChanged()
     if step and step ~= "wait" then
         Switch.pending = nil
         UpdateRequestEvents()
+        HideSpecChangeWarning("spec")
     end
     if step == "load" then
         lastSpecID = specID
@@ -2268,9 +2305,12 @@ function Switch.CastEvent(event, unit, castGUID)
         pendingGUID = Switch.pending.castGUID })
     if step == "track" then
         Switch.pending.castGUID = castGUID
+        ShowSpecChangeWarning("spec", EllesmereUI.Lf("%s, then %s", SpecName(Switch.pending.specID),
+            ConfigName(Switch.pending.configID) or "?"))
     elseif step == "drop" then
         Switch.pending = nil
         UpdateRequestEvents()
+        HideSpecChangeWarning("spec")
         Print(EllesmereUI.L("Specialization change cancelled."))
     end
 end
@@ -2690,6 +2730,10 @@ function API.ActiveTalentConfig(specID)
     local ok, configID = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, specID)
     return ok and configID or nil
 end
+-- Whether a spec's talent loadout is the one loaded now (your spec only).
+function API.IsLoadoutActive(specID, configID)
+    return Rules.LoadoutActive(specID, GetCurrentSpecID(), API.ActiveTalentConfig(specID), configID)
+end
 -- How many others (talent loadouts and place loadouts) use a set.
 function API.SetUsers(setName, exceptConfigID)
     return Rules.SetUsers(TalentGearStore(false) or NO_ENTRIES, API.Buckets(), setName, tonumber(exceptConfigID))
@@ -2795,6 +2839,7 @@ function API.SwitchToTalentLoadout(specID, configID)
             if Switch.pending ~= pending then return end
             Switch.pending = nil
             UpdateRequestEvents()
+            HideSpecChangeWarning("spec")
         end)
         if not pcall(C_SpecializationInfo.SetSpecialization, index) then
             Switch.pending = nil
