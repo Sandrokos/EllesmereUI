@@ -73,12 +73,21 @@ local function CreateButton()
     -- Under the dropdown (owner 2026-12-07): the bottom bar is 82 high with
     -- the 30-high dropdown centred in it, leaving ~26 below; to its right the
     -- search box starts 20 after the load system, so a button there covers it.
-    button:SetSize(110, 20)
-    button:SetPoint("TOPLEFT", dropdown, "BOTTOMLEFT", 0, -2)
+    -- Centred under it, in the accent style (owner 2026-12-07: the plain dark
+    -- button was hard to see on the talent panel's dark bar).
+    button:SetSize(120, 22)
+    button:SetPoint("TOP", dropdown, "BOTTOM", 0, -2)
     button:SetFrameLevel(dropdown:GetFrameLevel() + 2)
-    EllesmereUI.MakeStyledButton(button, "Save Gear", 11, EllesmereUI.WB_COLOURS, function()
+    local eg = EllesmereUI.ELLESMERE_GREEN
+    local ACCENT = {
+        eg.r * 0.15, eg.g * 0.15, eg.b * 0.15, 0.9,   eg.r * 0.25, eg.g * 0.25, eg.b * 0.25, 0.95,
+        eg.r, eg.g, eg.b, 0.6,                          eg.r, eg.g, eg.b, 0.9,
+        eg.r, eg.g, eg.b, 0.95,                         1, 1, 1, 1,
+    }
+    local _, _, label = EllesmereUI.MakeStyledButton(button, "Save Gear", 12, ACCENT, function()
         LM.PromptSaveGear(ActiveConfigID())
     end)
+    if label then label:SetWordWrap(false) end
     button:HookScript("OnEnter", function(self)
         local configID = ActiveConfigID()
         local set = configID and LM.GetTalentGear(configID)
