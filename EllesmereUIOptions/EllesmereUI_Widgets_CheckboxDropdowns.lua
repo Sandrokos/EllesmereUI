@@ -319,17 +319,25 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
     -- keeps them across builds, else the dropdown keeps its own.
     local openSections = opts.openSections or {}
     local relayout, Relayout
+    -- Returns the folded rows (a set) and each folding header's count of
+    -- rows it holds out of sight or would (checkable rows only).
     local function FoldedRows()
-        local folded, inFold = {}, false
+        local folded, counts, inFold, section = {}, {}, false, nil
         for _, item in ipairs(items) do
             if item.isHeader and (item.collapsible or not item.indent or item.indent == 0) then
-                inFold = false
+                inFold, section = false, nil
             end
-            if inFold and not item.keepVisible and not item.isTopAction then folded[item] = true end
-            if item.isHeader and item.collapsible then inFold = not openSections[item.label] end
+            if section and not item.keepVisible and not item.isTopAction then
+                if inFold then folded[item] = true end
+                if not item.isHeader then counts[section] = (counts[section] or 0) + 1 end
+            end
+            if item.isHeader and item.collapsible then
+                inFold, section = not openSections[item.label], item
+            end
         end
-        return folded
+        return folded, counts
     end
+    local FOLD_H = 26 -- a folding header is a row of its own, taller than a caption
     local ITEM_H = 28
     local HDR_H = 22
     -- _allRows: { frame, isHeader, label(string), height } per laid-out row.
@@ -484,10 +492,10 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
         local TOP_H = (#topActions > 0) and (#topActions * ITEM_H + 7) or 0
         local checkableCount = 0
         local contentH = 8
-        local folded = FoldedRows()
+        local folded, foldCounts = FoldedRows()
         for _, item in ipairs(items) do
             if item.isTopAction or folded[item] then -- above the search box, or folded away
-            elseif item.isHeader then contentH = contentH + HDR_H
+            elseif item.isHeader then contentH = contentH + (item.collapsible and FOLD_H or HDR_H)
             else contentH = contentH + ITEM_H; checkableCount = checkableCount + 1 end
         end
         local SEARCH_H = searchable and 26 or 0
@@ -747,8 +755,9 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
             if item.isTopAction or folded[item] then -- luacheck: ignore (intentional empty)
             -- Header/divider items: a label (a folding section's opens and closes it)
             elseif item.isHeader then
-                local hdrH = HDR_H
+                local hdrH = item.collapsible and FOLD_H or HDR_H
                 local hdr = AcquireRow("hdr", MakeHeaderRow)
+                hdr:SetHeight(hdrH)
                 hdr:ClearAllPoints()
                 hdr:SetPoint("TOPLEFT", child, "TOPLEFT", 1, yOff)
                 hdr:SetPoint("TOPRIGHT", child, "TOPRIGHT", -1, yOff)
@@ -788,34 +797,48 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
                     hdr:SetScript("OnLeave", nil)
                     hdr:EnableMouse(false)
                 end
-                -- Opt-in fold (item.collapsible): brighter, an arrow at its
-                -- right (down while open), a click opens or closes it.
-                local fold = hdr._fold
+                -- Opt-in fold (item.collapsible): a row of its own, a shade on
+                -- hover, its label brighter, and at its right how many rows it
+                -- holds ("8 more" while folded, "Hide" while open) with an
+                -- arrow (right while folded, down while open). A click opens
+                -- or closes it.
+                local fold, cap, shade = hdr._fold, hdr._foldCap, hdr._shade
                 if item.collapsible then
                     if not fold then
                         fold = hdr:CreateTexture(nil, "ARTWORK")
                         fold:SetTexture(EllesmereUI.ICONS_PATH .. "eui-arrow.png")
-                        fold:SetSize(18, 18)
+                        fold:SetSize(20, 20)
                         fold:SetPoint("RIGHT", hdr, "RIGHT", -6, 0)
-                        hdr._fold = fold
+                        cap = hdr:CreateFontString(nil, "OVERLAY")
+                        cap:SetFont(fontPath, 11, "")
+                        cap:SetPoint("RIGHT", fold, "LEFT", -2, 0)
+                        shade = hdr:CreateTexture(nil, "BACKGROUND")
+                        shade:SetAllPoints()
+                        hdr._fold, hdr._foldCap, hdr._shade = fold, cap, shade
                     end
                     local open = openSections[item.label] and true or false
+                    local n = foldCounts[item] or 0
                     fold:SetRotation(open and 0 or math.pi / 2)
-                    fold:SetVertexColor(1, 1, 1, 0.6)
-                    fold:Show()
-                    if not item.rightLabel then hdrLine:SetPoint("RIGHT", fold, "LEFT", -2, 0) end
-                    local lbl = hdr._lbl
-                    lbl:SetFont(fontPath, 11, "")
-                    lbl:SetTextColor(0.75, 0.75, 0.75, 1)
+                    cap:SetText(open and EllesmereUI.L("Hide") or EllesmereUI.Lf("%d more", n))
+                    local function Paint(hover)
+                        local a = hover and 1 or 0.7
+                        fold:SetVertexColor(1, 1, 1, a)
+                        cap:SetTextColor(EllesmereUI.ELLESMERE_GREEN.r, EllesmereUI.ELLESMERE_GREEN.g,
+                            EllesmereUI.ELLESMERE_GREEN.b, hover and 1 or 0.75)
+                        hdr._lbl:SetTextColor(1, 1, 1, hover and 1 or 0.85)
+                        shade:SetColorTexture(1, 1, 1, hover and 0.06 or 0.025)
+                    end
+                    Paint(false)
+                    fold:Show(); cap:Show(); shade:Show()
+                    if not item.rightLabel then hdrLine:SetPoint("RIGHT", cap, "LEFT", -6, 0) end
+                    hdr._lbl:SetFont(fontPath, 12, "")
                     hdr:EnableMouse(true)
                     hdr:SetScript("OnEnter", function()
-                        lbl:SetTextColor(1, 1, 1, 1)
-                        fold:SetVertexColor(1, 1, 1, 1)
+                        Paint(true)
                         if item.tooltip then EllesmereUI.ShowWidgetTooltip(hdr, item.tooltip) end
                     end)
                     hdr:SetScript("OnLeave", function()
-                        lbl:SetTextColor(0.75, 0.75, 0.75, 1)
-                        fold:SetVertexColor(1, 1, 1, 0.6)
+                        Paint(false)
                         EllesmereUI.HideWidgetTooltip()
                     end)
                     hdr:SetScript("OnMouseUp", function(_, button)
@@ -825,7 +848,7 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
                         Relayout()
                     end)
                 else
-                    if fold then fold:Hide() end
+                    if fold then fold:Hide(); cap:Hide(); shade:Hide() end
                     hdr._lbl:SetFont(fontPath, 10, "")
                     hdr._lbl:SetTextColor(0.5, 0.5, 0.5, 1)
                     hdr:SetScript("OnMouseUp", nil)
