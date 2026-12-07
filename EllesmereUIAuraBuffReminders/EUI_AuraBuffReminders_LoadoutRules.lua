@@ -315,5 +315,28 @@ function R.SwitchStep(o)
     return "load"
 end
 
+-- A player cast event while Switch waits on its spec change: "track" (the
+-- first cast to start is the spec change's), "drop" (the spec change's cast
+-- failed, or a cast failed before any started: SetSpecialization refused)
+-- or "none".
+function R.SwitchCastStep(o)
+    if o.event == "UNIT_SPELLCAST_START" then
+        return o.pendingGUID == nil and "track" or "none"
+    end
+    if o.event == "UNIT_SPELLCAST_FAILED" or o.event == "UNIT_SPELLCAST_INTERRUPTED" then
+        if o.pendingGUID == nil or o.castGUID == o.pendingGUID then return "drop" end
+    end
+    return "none"
+end
+
+-- A spec event while Switch waits: "load" (its spec landed), "drop" (another
+-- spec did) or "wait" (no change yet, or the spec is unknown).
+function R.SwitchOnSpec(o)
+    local cur = o.currentSpecID
+    if cur == nil or cur == o.fromSpecID then return "wait" end
+    if cur == o.targetSpecID then return "load" end
+    return "drop"
+end
+
 if ns then ns.LoadoutRules = R end
 return R

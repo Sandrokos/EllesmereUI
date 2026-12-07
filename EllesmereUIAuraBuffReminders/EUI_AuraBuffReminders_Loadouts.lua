@@ -232,9 +232,10 @@ end
 -- spec is part of a request's context), so the landing is matched here.
 local ownSwitch = nil
 -- Retail: Switch.pending, the spec change the tab's Switch started to reach a talent loadout
--- of another spec ({ specID, configID, castGUID }), until that spec lands,
--- another spec lands, or its cast fails (owner 2026-12-07).
-local Switch = { pending = nil }
+-- of another spec ({ specID, configID, fromSpecID, castGUID }), until that
+-- spec lands, another spec lands, its cast fails or SWITCH_TIMEOUT passes
+-- (owner 2026-12-07).
+local Switch = { pending = nil, TIMEOUT = 20 } -- the spec change cast is 5 seconds
 local function GetCurrentSpecID()
     if IS_FOREVER then
         local group = ActiveSpecGroup()
@@ -2147,6 +2148,29 @@ local function OnSpecChanged()
     end
     QueueLoadoutSettle()
     local specID = GetCurrentSpecID()
+    -- The tab's Switch changed spec to reach a loadout: load it now (after
+    -- combat, if it began), and skip the re-swap, which would undo the pick.
+    -- Read before the engine's own spec sighting, which may be stale or
+    -- unset while nothing is automated. Another spec landing drops it.
+    local picked = Switch.pending
+    local step = picked and Rules.SwitchOnSpec({ fromSpecID = picked.fromSpecID,
+        targetSpecID = picked.specID, currentSpecID = specID })
+    if step and step ~= "wait" then
+        Switch.pending = nil
+        UpdateRequestEvents()
+    end
+    if step == "load" then
+        lastSpecID = specID
+        raidPick, raidDismissed = nil, nil
+        CancelRequests()
+        local function Load()
+            if GetCurrentSpecID() == picked.specID then Switch.Load(picked.specID, picked.configID) end
+        end
+        if InCombatLockdown() then CombatQueue.Defer("talentSwitch", Load) else Load() end
+        UpdateRequestEvents()
+        RequestRefresh()
+        return
+    end
     if specID == lastSpecID then return end
     local known = lastSpecID ~= nil
     lastSpecID = specID
@@ -2157,20 +2181,6 @@ local function OnSpecChanged()
     local own = IS_FOREVER and ownSwitch and ownSwitch.group == ActiveSpecGroup() and ownSwitch or nil
     ownSwitch = nil
     CancelRequests()
-    -- The tab's Switch changed spec to reach a loadout: load it now (after
-    -- combat, if it began), and skip the re-swap, which would undo the pick.
-    -- Any other spec landing drops the pending switch.
-    local picked = Switch.pending
-    Switch.pending = nil
-    if picked and picked.specID == specID then
-        local function Load()
-            if GetCurrentSpecID() == picked.specID then Switch.Load(picked.specID, picked.configID) end
-        end
-        if InCombatLockdown() then CombatQueue.Defer("talentSwitch", Load) else Load() end
-        UpdateRequestEvents()
-        RequestRefresh()
-        return
-    end
     local ctx = GetCurrentInstanceContext()
     if own then
         -- Its gear follows, without another switch.
@@ -2257,10 +2267,11 @@ end
 -- group switch); its failure drops the pending switch.
 function Switch.CastEvent(event, unit, castGUID)
     if not Switch.pending or issecretvalue(unit) or issecretvalue(castGUID) or unit ~= "player" then return end
-    if event == "UNIT_SPELLCAST_START" then
-        if not Switch.pending.castGUID then Switch.pending.castGUID = castGUID end
-    elseif (event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED")
-        and castGUID and castGUID == Switch.pending.castGUID then
+    local step = Rules.SwitchCastStep({ event = event, castGUID = castGUID,
+        pendingGUID = Switch.pending.castGUID })
+    if step == "track" then
+        Switch.pending.castGUID = castGUID
+    elseif step == "drop" then
         Switch.pending = nil
         UpdateRequestEvents()
         Print(EllesmereUI.L("Specialization change cancelled."))
@@ -2745,8 +2756,16 @@ function API.SwitchToTalentLoadout(specID, configID)
             if C_SpecializationInfo.GetSpecializationInfo(i) == specID then index = i break end
         end
         if not index then return "failed" end
-        Switch.pending = { specID = specID, configID = configID }
+        local pending = { specID = specID, configID = configID, fromSpecID = current }
+        Switch.pending = pending
         UpdateRequestEvents()
+        -- A spec change that never lands (refused without a cast, or a cast
+        -- this missed) ends here, never loading on a later spec change.
+        C_Timer.After(Switch.TIMEOUT, function()
+            if Switch.pending ~= pending then return end
+            Switch.pending = nil
+            UpdateRequestEvents()
+        end)
         if not pcall(C_SpecializationInfo.SetSpecialization, index) then
             Switch.pending = nil
             UpdateRequestEvents()

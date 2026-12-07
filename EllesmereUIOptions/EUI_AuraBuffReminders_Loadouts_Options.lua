@@ -27,6 +27,7 @@ local PP = EllesmereUI.PanelPP
 -- tab's rebuilds.
 local pend = { acts = {} }
 local cardOpen = {}
+local autoOpened = {} -- the talent cards cardOpen holds open on their own
 -- The talent loadout table's view: "tracked" or "all" (owner 2026-12-07).
 local talentView = "tracked"
 
@@ -1194,8 +1195,14 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             for _, lo in ipairs(LM.ListTalentLoadoutsForSpec(specID)) do
                 if not tracked or LM.IsTracked(lo.configID) then loadouts[#loadouts + 1] = lo end
             end
-            -- Your spec opens on its own, unless it has nothing to list.
-            if cardOpen[key] == nil and specID == current and #loadouts > 0 then cardOpen[key] = true end
+            -- Your spec opens on its own, unless it has nothing to list; a card
+            -- it opened closes again once it has nothing (the Tracked view
+            -- after All, the last Stop Tracking).
+            if cardOpen[key] == nil and specID == current and #loadouts > 0 then
+                cardOpen[key], autoOpened[key] = true, true
+            elseif #loadouts == 0 and autoOpened[key] and cardOpen[key] then
+                cardOpen[key], autoOpened[key] = nil, nil
+            end
             local active = LM.ActiveTalentConfig(specID)
             local _, specName, _, icon, _, classFile, className = GetSpecializationInfoByID(specID)
             local class = classFile or playerClass
