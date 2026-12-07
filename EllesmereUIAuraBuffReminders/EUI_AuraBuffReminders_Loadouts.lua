@@ -239,6 +239,15 @@ local ownSwitch = nil
 -- spec lands, another spec lands, its cast fails or SWITCH_TIMEOUT passes
 -- (owner 2026-12-07).
 local Switch = { pending = nil, TIMEOUT = 20 } -- the spec change cast is 5 seconds
+-- /elm trace: a chat line per step of a Switch (owner 2026-12-07, to find
+-- where a spec change's talent load stops). request: a talent request (only a
+-- Switch pick's lines show) or true.
+Switch.tracing = false
+function Switch.Trace(request, msg)
+    if not Switch.tracing then return end
+    if type(request) == "table" and not request.manual then return end
+    print("|cff0cd29fELM trace|r " .. tostring(msg))
+end
 local function GetCurrentSpecID()
     if IS_FOREVER then
         local group = ActiveSpecGroup()
@@ -569,14 +578,17 @@ end
 -- context and to its Auto-Swap channel staying on.
 RequestIsCurrent = function(request)
     if not request or requests[request.kind] ~= request then return false end
-    -- A Gear Follows Talents swap runs on its own switch, whatever Auto-Swap does.
-    local channelOn = request.follow and Gen("gearFollowsTalents")
-        or Gen(request.kind == "gear" and "gearEnabled" or "talentEnabled")
-    if not (Gen("enabled") and channelOn) then
+    -- A Gear Follows Talents swap runs on its own switch, and a Switch pick
+    -- (manual) is the player's own: both whatever Auto-Swap does.
+    if not Rules.RequestChannelOn({ enabled = Gen("enabled"), manual = request.manual,
+        follow = request.follow, followOn = Gen("gearFollowsTalents"),
+        channelOn = Gen(request.kind == "gear" and "gearEnabled" or "talentEnabled") }) then
+        Switch.Trace(request, "ended: Loadout Manager or its Auto-Swap channel is off")
         FinishRequest(request)
         return false
     end
     if request.contextKey ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then
+        Switch.Trace(request, "ended: place or spec changed since the request began")
         FinishRequest(request)
         return false
     end
@@ -585,6 +597,7 @@ end
 
 FinishRequest = function(request)
     if not request or requests[request.kind] ~= request then return end
+    Switch.Trace(request, "request finished at " .. (tostring(debugstack and debugstack(2, 1, 0) or "?"):match("([%w_]+%.lua:%d+)") or "?"))
     requests[request.kind] = nil
     if request.kind == "talent" then HideSpecChangeWarning("talents") end
     UpdateRequestEvents()
@@ -673,6 +686,8 @@ end
 -- announced an earlier wait still says when it gives up.
 local function DeferRequest(request, message, combat, waitReason, quiet)
     if not RequestIsCurrent(request) then return end
+    Switch.Trace(request, ("held: %s (wait %s, try %d)"):format(tostring(message),
+        tostring(combat and "combat" or waitReason or "availability"), request.tries or 0))
     local silent = quiet and not (request.announcedWait or request.announcedCombat)
     -- Queue In Combat off drops a swap that comes due in combat, but not one
     -- waiting out a restriction: an encounter usually ends in combat.
@@ -1428,6 +1443,9 @@ TryLoadTalentLoadout = function(request)
     end
     request.configID, request.specID, request.loadoutName = loadout.configID, loadout.specID, loadout.name
     local selected = C_ClassTalents.GetLastSelectedSavedConfigID(loadout.specID) == loadout.configID
+    Switch.Trace(request, ("try: found %s, blocker %s, selected %s, commit running %s, staged %s"):format(
+        tostring(loadout.name), tostring(blocker), tostring(selected), tostring(CommitCastRunning()),
+        tostring(HasStagedTalentChanges(C_ClassTalents.GetActiveConfigID()))))
     if blocker then
         -- Nothing reads the talent tree while a check blocks the load. A
         -- selected loadout is most likely in place already, so an automatic
@@ -1478,6 +1496,8 @@ TryLoadTalentLoadout = function(request)
     UpdateRequestEvents()
     managerLoad = { specID = loadout.specID, configID = loadout.configID, placeGear = request.placeGear }
     local okLoad = pcall(C_ClassTalents.SwitchToLoadoutByName, loadout.name)
+    Switch.Trace(request, ("SwitchToLoadoutByName(%s) -> %s, commit failed %s, casting %s"):format(
+        tostring(loadout.name), tostring(okLoad), tostring(request.commitFailed), tostring(request.casting)))
     -- This command has no load-result return. Confirm through native events
     -- and applied-node evidence, never merely because the call returned.
     request.callingLoad = nil
@@ -2165,7 +2185,10 @@ end
 function Switch.Load(specID, configID)
     playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext())
     local stored = StoreTalentLoadout({ configID = configID, name = ConfigName(configID), specID = specID })
-    TryLoadTalentLoadout(BeginRequest("talent", stored, EllesmereUI.L("your pick")))
+    local request = BeginRequest("talent", stored, EllesmereUI.L("your pick"))
+    request.manual = true
+    Switch.Trace(true, ("load %s (config %s, spec %s)"):format(tostring(stored.name), tostring(configID), tostring(specID)))
+    TryLoadTalentLoadout(request)
 end
 
 -- Registered for the player only. It also fires without a spec change
@@ -2188,6 +2211,10 @@ local function OnSpecChanged()
     local picked = Switch.pending
     local step = picked and Rules.SwitchOnSpec({ fromSpecID = picked.fromSpecID,
         targetSpecID = picked.specID, currentSpecID = specID })
+    if picked then
+        Switch.Trace(true, ("spec event: now %s (from %s, want %s) -> %s"):format(tostring(specID),
+            tostring(picked.fromSpecID), tostring(picked.specID), tostring(step)))
+    end
     if step and step ~= "wait" then
         Switch.pending = nil
         UpdateRequestEvents()
@@ -2206,6 +2233,7 @@ local function OnSpecChanged()
                 tries = tries, maxTries = 10,
                 specChanged = GetCurrentSpecID() ~= picked.specID,
             })
+            Switch.Trace(true, ("wait for the talent list: try %d -> %s"):format(tries, step))
             if step == "load" then
                 Switch.Load(picked.specID, picked.configID)
             elseif step == "wait" then
@@ -2318,6 +2346,7 @@ function Switch.CastEvent(event, unit, castGUID)
     if not Switch.pending or issecretvalue(unit) or issecretvalue(castGUID) or unit ~= "player" then return end
     local step = Rules.SwitchCastStep({ event = event, castGUID = castGUID,
         pendingGUID = Switch.pending.castGUID })
+    if step ~= "none" then Switch.Trace(true, ("spec cast %s -> %s"):format(event, step)) end
     if step == "track" then
         Switch.pending.castGUID = castGUID
         ShowSpecChangeWarning("spec", EllesmereUI.Lf("%s, then %s", SpecName(Switch.pending.specID),
@@ -2521,6 +2550,11 @@ end
 SLASH_EUILOADOUTMANAGER1 = "/elm"
 -- /elm save: saves worn gear as the selected talent loadout's linked set.
 SlashCmdList.EUILOADOUTMANAGER = function(msg)
+    if not IS_FOREVER and strtrim(tostring(msg or "")):lower() == "trace" then
+        Switch.tracing = not Switch.tracing
+        print("|cff0cd29fELM trace|r " .. (Switch.tracing and "on" or "off"))
+        return
+    end
     if not IS_FOREVER and strtrim(tostring(msg or "")):lower() == "save" and API.PromptSaveGear then
         API.PromptSaveGear()
         return
@@ -2836,6 +2870,8 @@ function API.SwitchToTalentLoadout(specID, configID)
         activeConfigID = current and C_ClassTalents.GetLastSelectedSavedConfigID(current) or nil,
         targetConfigID = configID,
     })
+    Switch.Trace(true, ("Switch: spec %s -> %s, config %s -> %s"):format(tostring(current), tostring(specID),
+        tostring(configID), tostring(step)))
     if step == "load" then
         Switch.Load(specID, configID)
     elseif step == "spec" then
@@ -2852,6 +2888,7 @@ function API.SwitchToTalentLoadout(specID, configID)
         -- this missed) ends here, never loading on a later spec change.
         C_Timer.After(Switch.TIMEOUT, function()
             if Switch.pending ~= pending then return end
+            Switch.Trace(true, "spec change timed out: no spec event for the wanted spec")
             Switch.pending = nil
             UpdateRequestEvents()
             HideSpecChangeWarning("spec")

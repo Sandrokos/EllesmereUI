@@ -331,6 +331,16 @@ end
 
 -- A spec event while Switch waits: "load" (its spec landed), "drop" (another
 -- spec did) or "wait" (no change yet, or the spec is unknown).
+-- Whether a swap request may run: never with the Loadout Manager off; a
+-- Switch pick (manual) always, being the player's own; Gear Follows Talents
+-- on its own switch (followOn); any other on its Auto-Swap channel.
+function R.RequestChannelOn(o)
+    if not o.enabled then return false end
+    if o.manual then return true end
+    if o.follow and o.followOn then return true end
+    return o.channelOn and true or false
+end
+
 -- Switch's load once the spec has changed: "load" when the new spec lists
 -- the loadout (or the retries ran out: the load then says what is wrong),
 -- "wait" while its talent list is still catching up with the spec change,
