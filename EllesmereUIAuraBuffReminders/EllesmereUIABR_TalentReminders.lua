@@ -148,7 +148,7 @@ end
 -- Current Season tier is the one after the last expansion's (Blizzard_
 -- EncounterJournal: a tier past EJ_TIER_DATA is "current season"); its raids
 -- the list does not hold yet join it, after its raids. The world bosses'
--- entry shows no difficulty, so it is skipped. The journal's selected tier is
+-- entry is skipped. The journal's selected tier is
 -- shared with its window, so it is put back. Returns how many joined.
 local function AddJournalSeasonRaids()
     if not (EJ_GetNumTiers and EJ_SelectTier and EJ_GetCurrentTier and EJ_GetInstanceByIndex
@@ -160,6 +160,10 @@ local function AddJournalSeasonRaids()
         if z.instanceID then known[z.instanceID] = true end
         if z.type == "raid" then lastRaid = i end
     end
+    -- The world bosses' entry carries the expansion's name (its tier's, both
+    -- localized): the live client shows it with difficulties, so the name
+    -- is what tells it apart (owner 2026-12-07: "remove the Midnight section").
+    local worldBosses = EJ_GetTierInfo and EJ_GetTierInfo(tier - 1)
     local saved = EJ_GetCurrentTier()
     EJ_SelectTier(tier)
     local found, i = {}, 1
@@ -167,7 +171,8 @@ local function AddJournalSeasonRaids()
         local journalID = EJ_GetInstanceByIndex(i, true)
         if not journalID then break end
         local name, _, _, _, _, _, _, _, showsDifficulty, instanceID = EJ_GetInstanceInfo(journalID)
-        if name and showsDifficulty and instanceID and instanceID ~= 0 and not known[instanceID] then
+        if name and name ~= worldBosses and showsDifficulty and instanceID and instanceID ~= 0
+            and not known[instanceID] then
             known[instanceID] = true
             found[#found + 1] = { name = name, type = "raid", instanceID = instanceID }
         end
