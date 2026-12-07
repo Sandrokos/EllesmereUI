@@ -938,7 +938,8 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
         -- The row's columns, right to left: the menu, Switch, the runes, the
         -- gear picker; offsets from the row's right edge.
         local GEAR_DD_W, MORE_W, SWITCH_W, GAP, BLOCK_GAP = 180, 30, 70, 8, 16
-        local FOLIO_ICON, CHIP_ICON, CHIP_GAP, CHIP_MAX = 24, 22, 6, 5
+        -- The Folio holds 7 runes now (owner 2026-12-07): room for 8.
+        local FOLIO_ICON, CHIP_ICON, CHIP_GAP, CHIP_MAX = 24, 20, 4, 8
         local RUNES_W = FOLIO_ICON + 10 + CHIP_MAX * (CHIP_ICON + CHIP_GAP)
         local RUNES_X = SIDE_PAD + MORE_W + GAP + SWITCH_W + BLOCK_GAP + RUNES_W
         local DD_X = RUNES_X + BLOCK_GAP + GEAR_DD_W
