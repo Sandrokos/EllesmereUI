@@ -2693,15 +2693,85 @@ local function OpenSettingsPage()
 end
 SLASH_EUILOADOUTMANAGER1 = "/elm"
 -- /elm save: saves worn gear as the selected talent loadout's linked set.
+-- Previews (retail, owner 2026-12-07): the real windows, with what applies
+-- here (or sample rows where nothing does); a choice only says what it would
+-- have done, nothing swaps.
+function Switch.PreviewRaid()
+    local ctx = GetCurrentInstanceContext()
+    local instanceID = ctx.inInstance and RB.IsSeasonRaid(ctx.instanceID) and ctx.instanceID or nil
+    if not instanceID then
+        local raids = RB.SeasonRaids()
+        instanceID = raids[1] and raids[1].id
+    end
+    local list = {}
+    if instanceID then
+        local raidLo = LoadoutFor("raid")
+        local choices = Rules.GroupChoices(RB.Bosses(instanceID), function(b)
+            return HeldIn(BucketKey(), Rules.BossAct(instanceID, b.encounterID)) or raidLo
+        end)
+        local gearOn, talentOn = Gen("gearEnabled"), Gen("talentEnabled")
+        for i, c in ipairs(choices) do
+            local lo = c.lo
+            list[i] = { label = LoadoutLabel(lo), detail = table.concat(c.names, "\n"),
+                current = not (gearOn and GearNeedsSwap(lo.gear)) and not (talentOn and TalentNeedsSwap(lo.talent)) }
+        end
+    end
+    -- The picker shows with two or more choices: fewer get sample rows.
+    if #list < 2 then
+        list = {
+            { label = EllesmereUI.L("Sample gear") .. "  +  " .. EllesmereUI.L("Sample talents"),
+                detail = EllesmereUI.L("Boss one") .. "\n" .. EllesmereUI.L("Boss two") },
+            { label = EllesmereUI.L("Other gear") .. "  +  " .. EllesmereUI.L("Other talents"),
+                detail = EllesmereUI.L("Boss three"), current = true },
+        }
+    end
+    local shown = RB.ShowPicker({
+        title = EllesmereUI.L("Raid Loadout") .. " (" .. EllesmereUI.L("preview") .. ")",
+        subtitle = instanceID and InstanceName(instanceID) or EllesmereUI.L("Raid"),
+        choices = list,
+        onPick = function(i) Print(EllesmereUI.Lf("Preview: would load %s.", Hi(list[i].label))) end,
+        onDismiss = function(why)
+            if why == "user" then Print(EllesmereUI.L("Preview: Not now.")) end
+        end,
+    })
+    if not shown then Print(EllesmereUI.L("Cannot preview in combat.")) end
+end
+
+function Switch.PreviewSwap()
+    if InCombatLockdown() then return Print(EllesmereUI.L("Cannot preview in combat.")) end
+    local ctx = GetCurrentInstanceContext()
+    local act = ActivityFor(ctx)
+    local where = ctx.inInstance and ctx.name or ActivityLabel(act or "world")
+    local lo, specName = act and PlaceLoadoutFor(ctx, act) or nil, nil
+    if not lo then
+        local spec, other = Switch.OtherSpecFor(act)
+        if spec then lo, specName = other, SpecName(spec) end
+    end
+    lo = lo or BucketList(BucketKey())[1]
+    local gear, talent = lo and lo.gear, lo and lo.talent
+    if not gear and not talent then
+        gear, talent = EllesmereUI.L("Sample gear"), { name = EllesmereUI.L("Sample talents") }
+    end
+    ShowSwapPrompt(where .. " (" .. EllesmereUI.L("preview") .. ")", gear, talent, function()
+        Print(EllesmereUI.L("Preview: would swap now."))
+    end, specName)
+end
+
 SlashCmdList.EUILOADOUTMANAGER = function(msg)
-    if not IS_FOREVER and strtrim(tostring(msg or "")):lower() == "trace" then
+    local command = Rules.SlashCommand(msg)
+    if not IS_FOREVER and command == "trace" then
         Switch.tracing = not Switch.tracing
         print("|cff0cd29fELM trace|r " .. (Switch.tracing and "on" or "off"))
         return
     end
-    if not IS_FOREVER and strtrim(tostring(msg or "")):lower() == "save" and API.PromptSaveGear then
+    if not IS_FOREVER and command == "save" and API.PromptSaveGear then
         API.PromptSaveGear()
         return
+    end
+    if not IS_FOREVER and command == "preview raid" then return Switch.PreviewRaid() end
+    if not IS_FOREVER and command == "preview swap" then return Switch.PreviewSwap() end
+    if not IS_FOREVER and command == "preview help" then
+        return Print(EllesmereUI.L("Previews: /elm preview raid, /elm preview swap"))
     end
     C_Timer.After(0, OpenSettingsPage)
 end

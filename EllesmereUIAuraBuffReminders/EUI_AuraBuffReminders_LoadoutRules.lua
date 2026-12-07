@@ -402,6 +402,20 @@ function R.OtherSpecPick(o)
     return nil
 end
 
+-- What /elm was asked: "trace", "save", "preview raid", "preview swap",
+-- "preview help" (preview with no known target) or "open" (the tab).
+function R.SlashCommand(msg)
+    local words = {}
+    for w in tostring(msg or ""):lower():gmatch("%S+") do words[#words + 1] = w end
+    local first = words[1]
+    if first == "trace" or first == "save" then return first end
+    if first == "preview" then
+        if words[2] == "raid" or words[2] == "swap" then return "preview " .. words[2] end
+        return "preview help"
+    end
+    return "open"
+end
+
 function R.SwitchOnSpec(o)
     local cur = o.currentSpecID
     if cur == nil or cur == o.fromSpecID then return "wait" end
