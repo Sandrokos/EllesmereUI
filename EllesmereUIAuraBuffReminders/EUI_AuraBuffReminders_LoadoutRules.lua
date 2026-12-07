@@ -338,5 +338,47 @@ function R.SwitchOnSpec(o)
     return "drop"
 end
 
+-------------------------------------------------------------------------------
+--  Category pages (owner 2026-12-07): a category's default covers each of its
+--  places with no loadout of its own; a page row edits one place.
+-------------------------------------------------------------------------------
+-- The default key a place falls back to: "def:d" (Mythic+ dungeons), "def:a"
+-- (arenas), "def:b" (battlegrounds), else nil. Raid bosses fall back to
+-- "raid" through the raid check, not here.
+function R.DefaultKeyOf(act)
+    local kind = type(act) == "string" and act:match("^([dab]):%d+$")
+    return kind and ("def:" .. kind) or nil
+end
+
+-- Takes act out of every loadout of a bucket's list, dropping loadouts left
+-- holding nothing. True when one held it.
+function R.ClearPlace(list, act)
+    local held = false
+    for i = #list, 1, -1 do
+        local acts = list[i].acts
+        if type(acts) == "table" and acts[act] then
+            acts[act] = nil
+            held = true
+        end
+        if type(acts) ~= "table" or not next(acts) then table.remove(list, i) end
+    end
+    return held
+end
+
+-- Gives act its own picks: out of whichever loadout held it, into the
+-- loadout with the same gear and talents (sameTalent(a, b)), else a new one.
+function R.AssignPlace(list, act, gear, talent, sameTalent)
+    R.ClearPlace(list, act)
+    for i = 1, #list do
+        local lo = list[i]
+        if lo.gear == gear and sameTalent(lo.talent, talent) then
+            lo.acts[act] = true
+            return list
+        end
+    end
+    list[#list + 1] = { gear = gear, talent = talent, acts = { [act] = true } }
+    return list
+end
+
 if ns then ns.LoadoutRules = R end
 return R
