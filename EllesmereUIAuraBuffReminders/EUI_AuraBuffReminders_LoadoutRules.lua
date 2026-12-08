@@ -376,6 +376,13 @@ function R.AppliedPickFollows(o)
     return o.manual == true
 end
 
+-- Switch across specs: the spec landed with the picked loadout already
+-- selected (the spec's own last loadout), so there is no load to wait for;
+-- only its gear (and runes) follow.
+function R.PickAlreadySelected(o)
+    return o.targetConfigID ~= nil and o.selectedConfigID == o.targetConfigID
+end
+
 -- A talent swap waiting on availability also wakes on a timer: its events
 -- (movement, a cast's end, resting) may never fire while you stand still.
 function R.WaitWakesOnTimer(kind, reason)

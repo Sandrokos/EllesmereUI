@@ -2300,8 +2300,7 @@ end
 
 -- Loads a talent loadout the player picked on the tab (Switch): a pick of
 -- the player's, so the place's own swap asks before undoing it.
-function Switch.Load(specID, configID, placeGear)
-    Switch.landing = nil
+function Switch.PlaceGear(placeGear)
     -- An offer from a place another spec holds: that place's gear too.
     if placeGear and Gen("gearEnabled") and GearNeedsSwap(placeGear) then
         local gearRequest = BeginRequest("gear", placeGear, EllesmereUI.L("your pick"))
@@ -2309,6 +2308,18 @@ function Switch.Load(specID, configID, placeGear)
         TryEquipSet(gearRequest)
     end
     playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext())
+end
+-- The spec landed on the pick itself: no talent load, just its gear and runes.
+function Switch.Applied(picked)
+    Switch.landing = nil
+    HideSpecChangeWarning()
+    Switch.PlaceGear(picked.placeGear)
+    Switch.Trace(true, ("spec landed on %s: no talent load, its gear follows"):format(tostring(ConfigName(picked.configID))))
+    OnLoadoutActive("manager", picked.specID, picked.configID, picked.placeGear)
+end
+function Switch.Load(specID, configID, placeGear)
+    Switch.landing = nil
+    Switch.PlaceGear(placeGear)
     local stored = StoreTalentLoadout({ configID = configID, name = ConfigName(configID), specID = specID })
     local request = BeginRequest("talent", stored, EllesmereUI.L("your pick"))
     request.manual = true
@@ -2350,6 +2361,15 @@ local function OnSpecChanged()
         lastSpecID = specID
         raidPick, raidDismissed = nil, nil
         CancelRequests()
+        -- The spec's own selected loadout is the pick: skip the wait and the
+        -- load, and equip its gear now.
+        local okSel, selNow = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, picked.specID)
+        if Rules.PickAlreadySelected({ selectedConfigID = okSel and selNow or nil, targetConfigID = picked.configID }) then
+            Switch.Applied(picked)
+            UpdateRequestEvents()
+            RequestRefresh()
+            return
+        end
         Switch.landing = picked
         -- The panel goes on to Changing Talents and stays up until the pick's
         -- load ends: its own cast, or none (the load can land without one).
