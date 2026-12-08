@@ -1148,14 +1148,19 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             end)
         end
 
-        local function BuildTalentRow(specID, lo, cy, shade, active)
+        local function BuildTalentRow(specID, lo, cy, shade)
+            -- Only your spec has a loaded loadout: another spec's last pick
+            -- can be switched to. Read live: a spec change or a load only
+            -- repaints the page's widgets, so a value kept from the build
+            -- would go stale.
+            local function Active() return LM.IsLoadoutActive(specID, lo.configID) and true or false end
             local row = CardRow(parent, cy, ROW_H, shade)
             local icon = row:CreateTexture(nil, "ARTWORK")
             icon:SetSize(26, 26)
             icon:SetPoint("LEFT", row, "LEFT", SIDE_PAD, 0)
             icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
-            EllesmereUI.BuildInlineButton(row, "...", function(self) OpenMenu(self, lo, active) end,
+            EllesmereUI.BuildInlineButton(row, "...", function(self) OpenMenu(self, lo, Active()) end,
                 { width = MORE_W, tip = "Save Gear, Copy Gear To, runes and Stop Tracking." })
             EllesmereUI.BuildInlineButton(row, "Switch", function()
                 local step = LM.SwitchToTalentLoadout(specID, lo.configID)
@@ -1165,8 +1170,9 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
                     LM.Say(EllesmereUI.L("Could not switch to that talent loadout."), "warning")
                 end
             end, { width = SWITCH_W, tip = "Make this talent loadout active (changes specialization first if needed).",
-                   disabled = function() return active or InCombatLockdown() end,
-                   disabledTooltip = active and "Already active." or "Cannot switch in combat.", rawTooltip = true })
+                   disabled = function() return Active() or InCombatLockdown() end,
+                   disabledTooltip = function() return Active() and "Already active." or "Cannot switch in combat." end,
+                   rawTooltip = true })
 
             BuildRunesCell(row, lo)
 
@@ -1200,7 +1206,11 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             nameFS:SetMaxLines(1)
             nameFS:SetPoint("BOTTOMLEFT", row, "LEFT", SIDE_PAD + 26 + 10, 1)
             nameFS:SetPoint("RIGHT", dd, "LEFT", -12, 0)
-            nameFS:SetText(lo.name .. (active and ("  " .. Grey(EllesmereUI.L("(active)"))) or ""))
+            local function PaintName()
+                nameFS:SetText(lo.name .. (Active() and ("  " .. Grey(EllesmereUI.L("(active)"))) or ""))
+            end
+            PaintName()
+            EllesmereUI.RegisterWidgetRefresh(PaintName)
 
             local linkFS = row:CreateFontString(nil, "OVERLAY")
             linkFS:SetFont(fontPath, 12, outline)
@@ -1240,8 +1250,6 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             elseif #loadouts == 0 and autoOpened[key] and cardOpen[key] then
                 cardOpen[key], autoOpened[key] = nil, nil
             end
-            -- Only your spec has a loaded loadout: another spec's last pick can be switched to.
-            local function IsActive(configID) return LM.IsLoadoutActive(specID, configID) end
             local _, specName, _, icon, _, classFile, className = GetSpecializationInfoByID(specID)
             local class = classFile or playerClass
             local desc
@@ -1267,7 +1275,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
                     end
                     cy = cy - BuildTableHead(cy)
                     for i, lo in ipairs(loadouts) do
-                        cy = cy - BuildTalentRow(specID, lo, cy, i % 2 == 0, IsActive(lo.configID))
+                        cy = cy - BuildTalentRow(specID, lo, cy, i % 2 == 0)
                     end
                     return cy
                 end }
