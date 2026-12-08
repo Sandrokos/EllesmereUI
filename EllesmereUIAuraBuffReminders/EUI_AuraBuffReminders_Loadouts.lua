@@ -1539,6 +1539,12 @@ TryLoadTalentLoadout = function(request)
         request.talentSelection = GetTalentSelection(loadout.configID)
         if ActiveTalentsMatch(request) == true then
             FinishRequest(request)
+            -- Switch to the loadout the spec already had: no load comes, so
+            -- its gear follows from here.
+            if Rules.AppliedPickFollows(request) then
+                Switch.Trace(true, ("%s already in place: its gear follows"):format(tostring(loadout.name)))
+                OnLoadoutActive("manager", loadout.specID, loadout.configID, request.placeGear)
+            end
             return
         end
     end

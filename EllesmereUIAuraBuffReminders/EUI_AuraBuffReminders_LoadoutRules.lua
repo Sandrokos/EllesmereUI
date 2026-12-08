@@ -368,6 +368,14 @@ function R.SpecLandFollows(o)
     return not (o.by == "spec" and o.switching)
 end
 
+-- A talent load that finds its loadout already in place: a Switch pick
+-- (manual) still has its linked gear follow, since the spec change that
+-- landed on it held that gear back for the pick. An automatic swap brings
+-- its own gear.
+function R.AppliedPickFollows(o)
+    return o.manual == true
+end
+
 -- A talent swap waiting on availability also wakes on a timer: its events
 -- (movement, a cast's end, resting) may never fire while you stand still.
 function R.WaitWakesOnTimer(kind, reason)
