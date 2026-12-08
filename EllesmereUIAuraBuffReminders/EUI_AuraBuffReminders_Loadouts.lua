@@ -2383,16 +2383,17 @@ local function OnSpecChanged()
         -- The new spec's talent list can lag its spec event, and the spec
         -- change goes on applying the spec's own last loadout after it (a
         -- load sent meanwhile is accepted and never happens): wait (0.5s at
-        -- a time, 10s at most) until the list has the loadout and the spec
-        -- has settled, then load.
+        -- a time, 10s at most) until the list has the loadout and no talent
+        -- change is running, then load.
         local tries = 0
+        -- Ready once nothing is changing talents (LoadoutLocker's timing: a
+        -- flat 1s after the spec lands, then load). Waiting for the spec's
+        -- own last loadout to match the live build could hold all 10s: it
+        -- often never matches exactly.
         local function Settled()
             if CommitCastRunning() or TalentLoadBlocker() then return false end
             if ns.Folio and ns.Folio.applying then return false end
-            local ok, sel = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, picked.specID)
-            if not ok or not sel then return true end
-            return Rules.LoadoutLanded(GetTalentSelection(sel),
-                GetTalentSelection(C_ClassTalents.GetActiveConfigID())) == true
+            return true
         end
         local function Load()
             local listed, settled = GetTalentLoadoutInfoByID(picked.configID) ~= nil, Settled()
@@ -2415,8 +2416,9 @@ local function OnSpecChanged()
                 end)
             end
         end
-        -- Never inside the spec event itself: the first look is 0.5s on.
-        C_Timer.After(0.5, function()
+        -- Never inside the spec event itself: the first look is 1s on
+        -- (LoadoutLocker's delay), then 0.5s at a time.
+        C_Timer.After(1.0, function()
             if InCombatLockdown() then CombatQueue.Defer("talentSwitch", Load) else Load() end
         end)
         UpdateRequestEvents()
