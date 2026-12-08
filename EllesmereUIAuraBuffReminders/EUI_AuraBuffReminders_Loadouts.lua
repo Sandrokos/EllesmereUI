@@ -787,7 +787,10 @@ TryEquipSet = function(request)
     if not RequestIsCurrent(request) then return end
     if not okCall or result == false then
         request.verifying = nil
-        DeferRequest(request, EllesmereUI.Lf("Could not equip gear set %s.", Bad(name)))
+        -- Often only a moment early (items still moving, a spec change
+        -- landing): retried quietly, and said only if every retry fails.
+        request.reportGiveUp = true
+        DeferRequest(request, EllesmereUI.Lf("Could not equip gear set %s.", Bad(name)), false, nil, true)
         return
     end
     if request.reason then
@@ -2316,6 +2319,9 @@ function Switch.Applied(picked)
     Switch.PlaceGear(picked.placeGear)
     Switch.Trace(true, ("spec landed on %s: no talent load, its gear follows"):format(tostring(ConfigName(picked.configID))))
     OnLoadoutActive("manager", picked.specID, picked.configID, picked.placeGear)
+    -- Seen here: the settle watch must not take the same loadout for a new
+    -- one once its talents land, and send a second equip over this one.
+    settleSpecID = picked.specID
 end
 function Switch.Load(specID, configID, placeGear)
     Switch.landing = nil
