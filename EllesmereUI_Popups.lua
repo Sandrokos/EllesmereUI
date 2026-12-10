@@ -581,10 +581,11 @@ local function CreateConfirmPopup()
     -- Optional checkbox (above buttons, centered)
     MakePopupCheckbox(popup, POPUP_W - 60)
 
-    -- Close on dimmer click outside the popup; modal popups ignore dimmer clicks.
+    -- Close on dimmer click outside the popup; modal popups and noClickAway ones
+    -- (opts.noClickAway: Escape still cancels) ignore dimmer clicks.
     popup:EnableMouse(true)
     dimmer:SetScript("OnMouseDown", function()
-        if popup._modal then return end
+        if popup._modal or popup._noClickAway then return end
         if not popup:IsMouseOver() then
             dimmer:Hide()
             if popup._onCancel then popup._onCancel() end
@@ -788,6 +789,7 @@ function EllesmereUI:ShowConfirmPopup(opts)
     -- onDismiss: called on escape/click-outside. Falls back to onCancel if not provided.
     popup._onCancel = opts.onDismiss or opts.onCancel or nil
     popup._modal = opts.modal and true or false
+    popup._noClickAway = opts.noClickAway and true or false
     -- This show's handle (returned below, for CloseConfirmPopup).
     local handle = {}
     popup._handle = handle

@@ -1646,10 +1646,10 @@ local function TalentNeedsSwap(stored)
 end
 
 -- Ask Before Swap: a Yes / No prompt naming what would change. Yes runs
--- onYes (which checks you are still where you were asked); No, Escape or a
--- click outside skips the swap until the next one. A newer prompt, new
--- intent (CancelRequests) or the mode leaving Ask closes an open one without
--- an answer.
+-- onYes (which checks you are still where you were asked); No or Escape
+-- skips the swap until the next one; a click outside does nothing. A newer
+-- prompt, new intent (CancelRequests) or the mode leaving Ask closes an open
+-- one without an answer.
 local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, runes)
     CloseSwapPrompt()
     local lines = {}
@@ -1665,6 +1665,9 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, run
         message     = EllesmereUI.Lf("Swap your loadout for %s?", where) .. "\n\n" .. table.concat(lines, "\n"),
         confirmText = "Yes",
         cancelText  = "No",
+        -- A stray click (or a camera drag) outside the prompt must not
+        -- answer it; Escape still means No.
+        noClickAway = true,
         onConfirm   = function()
             if swapPrompt ~= handle then return end
             swapPrompt = nil
