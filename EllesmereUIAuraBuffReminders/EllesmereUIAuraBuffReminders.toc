@@ -34,6 +34,6 @@ EUI_AuraBuffReminders_RaidBosses.lua
 EUI_AuraBuffReminders_Folio.lua
 EUI_AuraBuffReminders_SavedLoadouts.lua
 EUI_AuraBuffReminders_Loadouts.lua
-EUI_AuraBuffReminders_SaveGearButton.lua
+EUI_AuraBuffReminders_SaveLoadoutButton.lua
 
 # Options

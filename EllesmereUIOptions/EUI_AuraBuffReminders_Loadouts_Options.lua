@@ -954,7 +954,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
     --  Talent loadouts (retail, owner 2026-12-07): one card per spec holding a
     --  table, one row per saved talent loadout: its gear set (the link Gear
     --  Follows Talents equips), its saved Omnium Folio runes (Runes Follow
-    --  Talents), Switch and a menu (Save Gear, Copy Gear To, Save / Apply
+    --  Talents), Switch and a menu (Save Loadout, Copy Gear To, Save / Apply
     --  Runes, Stop Tracking). Tracked (the default) lists the loadouts with a
     --  gear link or saved runes; All lists every one, to start tracking it.
     ---------------------------------------------------------------------------
@@ -1090,7 +1090,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             EllesmereUI.RegisterWidgetRefresh(Paint)
         end
 
-        -- The row's menu: Save Gear, Copy Gear To (every other saved talent
+        -- The row's menu: Save Loadout, Copy Gear To (every other saved talent
         -- loadout, by spec), Save Runes, Apply Runes (the active loadout),
         -- Stop Tracking (asks first).
         local function StopTracking(lo)
@@ -1109,7 +1109,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
             MenuUtil.CreateContextMenu(owner, function(_, root)
                 root:CreateTitle(lo.name)
-                root:CreateButton(EllesmereUI.L("Save Gear"), function() LM.PromptSaveGear(lo.configID) end)
+                root:CreateButton(EllesmereUI.L("Save Loadout"), function() LM.PromptSaveLoadout(lo.configID) end)
                 local copy = root:CreateButton(EllesmereUI.L("Copy Gear To"))
                 copy:SetEnabled(LM.GetTalentGear(lo.configID) ~= nil)
                 for _, spec in ipairs(LM.GetSpecList()) do
@@ -1162,7 +1162,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
             EllesmereUI.BuildInlineButton(row, "...", function(self) OpenMenu(self, lo, Active()) end,
-                { width = MORE_W, tip = "Save Gear, Copy Gear To, runes and Stop Tracking." })
+                { width = MORE_W, tip = "Save Loadout, Copy Gear To, runes and Stop Tracking." })
             EllesmereUI.BuildInlineButton(row, "Switch", function()
                 -- The saved loadout on these talents brings its gear and runes.
                 local own = LM.FollowLoadout("player", lo.configID)

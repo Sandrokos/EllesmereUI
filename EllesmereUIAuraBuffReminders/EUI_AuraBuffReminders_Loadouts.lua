@@ -2939,8 +2939,8 @@ SlashCmdList.EUILOADOUTMANAGER = function(msg)
         print("|cff0cd29fELM trace|r " .. (Switch.tracing and "on" or "off"))
         return
     end
-    if not IS_FOREVER and command == "save" and API.PromptSaveGear then
-        API.PromptSaveGear()
+    if not IS_FOREVER and command == "save" and API.PromptSaveLoadout then
+        API.PromptSaveLoadout()
         return
     end
     if not IS_FOREVER and command == "preview raid" then return Switch.PreviewRaid() end
@@ -3397,7 +3397,7 @@ function API.SetChatLevel(level)
     SetGen("chatLevel", level)
     SetGen("announce", level == "all")
 end
--- A Loadout Manager chat line from elsewhere in the module (Save Gear),
+-- A Loadout Manager chat line from elsewhere in the module (Save Loadout),
 -- kind "info" or "warning", under the same setting.
 function API.Say(msg, kind)
     if Rules.ChatAllowed(ChatLevel(), kind or "info") then Say(msg) end
