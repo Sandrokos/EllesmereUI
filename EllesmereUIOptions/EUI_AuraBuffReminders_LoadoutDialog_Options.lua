@@ -88,8 +88,8 @@ end
 --  The pickers' lists, read again on each show
 -------------------------------------------------------------------------------
 -- Talents: your selected loadout first, then each spec's (yours first), a
--- divider between, then None. A saved pick no list holds any more stays,
--- red "(missing)".
+-- divider between, then None. A saved pick no list holds stays (red
+-- "(missing)" once the lists have loaded).
 local function FillTalents(lo)
     local values, order, info, icons = d.talentValues, d.talentOrder, d.talentInfo, d.talentIcons
     Refill(values, order)
@@ -137,7 +137,10 @@ local function FillTalents(lo)
         local key = tostring(lo.configID)
         local name = tostring(lo.talentName or lo.configID)
         info[key] = { configID = lo.configID, specID = lo.specID, name = name }
-        values[key] = EllesmereUI.COLOR_CODES.BAD .. name .. " (" .. EllesmereUI.L("missing") .. ")|r"
+        -- Red only once the game's lists have loaded (right after login an
+        -- empty list is not proof).
+        values[key] = LM.SavedTalentMissing(lo.configID)
+            and (EllesmereUI.COLOR_CODES.BAD .. name .. " (" .. EllesmereUI.L("missing") .. ")|r") or name
         order[#order + 1] = key
     end
     Divider()
@@ -146,7 +149,8 @@ local function FillTalents(lo)
 end
 
 -- Gear Set: a new set from what you wear, each set, None. A saved set the
--- Equipment Manager no longer has stays, red "(missing)".
+-- Equipment Manager does not list stays (red "(missing)" once its cache is
+-- ready).
 local function FillGear(lo)
     local values, order, icons = d.gearValues, d.gearOrder, d.gearIcons
     Refill(values, order)
@@ -160,7 +164,8 @@ local function FillGear(lo)
         order[#order + 1] = set.name
     end
     if lo and lo.gear and not values[lo.gear] then
-        values[lo.gear] = EllesmereUI.COLOR_CODES.BAD .. lo.gear .. " (" .. EllesmereUI.L("missing") .. ")|r"
+        values[lo.gear] = LM.SavedGearMissing(lo.gear)
+            and (EllesmereUI.COLOR_CODES.BAD .. lo.gear .. " (" .. EllesmereUI.L("missing") .. ")|r") or lo.gear
         order[#order + 1] = lo.gear
     end
     order[#order + 1] = "---2"

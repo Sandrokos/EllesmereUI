@@ -723,13 +723,15 @@ do
     end
 
     -- The places that pick loadout id, by name (they fall back to Default
-    -- when it goes).
+    -- when it goes). Default rows themselves (the categories' defaults and
+    -- All Raids) are left out: they have no Default to fall back to.
     local function PlaceNames(id)
         local out = {}
         local places = EllesmereUI.CharData("places", false)
         if type(places) == "table" then
             for act, placeID in pairs(places) do
-                if placeID == id then out[#out + 1] = LM.ActivityLabel(act) end
+                local isDefault = act == "raid" or (type(act) == "string" and act:sub(1, 4) == "def:")
+                if placeID == id and not isDefault then out[#out + 1] = LM.ActivityLabel(act) end
             end
         end
         table.sort(out)
@@ -842,15 +844,14 @@ do
                    local now = LM.Saved.Get(id)
                    if not now then return true end
                    local talents, gear = Missing(now)
-                   return talents or gear or LM.LoadoutActive(id) or InCombatLockdown()
-                       or (not now.configID and not now.gear)
+                   -- Active (its talents on) still switches: its gear and runes go on.
+                   return talents or gear or InCombatLockdown() or (not now.configID and not now.gear)
                end,
                disabledTooltip = function()
                    local now = LM.Saved.Get(id)
                    if not now then return nil end
                    local missing = MissingTip(now)
                    if missing then return missing end
-                   if LM.LoadoutActive(id) then return "Already active." end
                    if InCombatLockdown() then return "Cannot switch in combat." end
                    return "It has no talents or gear set."
                end,
