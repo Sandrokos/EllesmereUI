@@ -54,6 +54,14 @@ local function Font(parent, size, r, g, b, a)
     return EllesmereUI.MakeFont(parent, size, nil, r, g, b, a)
 end
 
+-- A shared widget's text (a dropdown's label, a popup button's text) one size up
+-- for this dialog, keeping its face and flags.
+local function Resize(fs, size)
+    if not fs or not fs.GetFont then return end
+    local face, _, flags = fs:GetFont()
+    if face then fs:SetFont(face, size, flags or "") end
+end
+
 -- Refills a dropdown's values and order in place (its menu options stay).
 local function Refill(values, order)
     for k in pairs(values) do
@@ -309,7 +317,7 @@ end
 --  Build (once)
 -------------------------------------------------------------------------------
 local function Label(row, text)
-    local fs = Font(row, 13, 1, 1, 1, 0.53)
+    local fs = Font(row, 15, 1, 1, 1, 0.53)
     fs:SetPoint("LEFT", row, "TOPLEFT", LABEL_X, -CTRL_H / 2)
     fs:SetText(EllesmereUI.L(text))
 end
@@ -333,7 +341,7 @@ local function Build()
     EllesmereUI._popupFrames[#EllesmereUI._popupFrames + 1] = { popup = d.popup, dimmer = d.dimmer }
     local popup = d.popup
 
-    d.title = Font(popup, 18, 1, 1, 1, 1)
+    d.title = Font(popup, 20, 1, 1, 1, 1)
     d.title:SetPoint("TOPLEFT", popup, "TOPLEFT", SIDE, -24)
 
     -- Name.
@@ -349,12 +357,12 @@ local function Build()
     local eb = CreateFrame("EditBox", nil, box)
     eb:SetPoint("TOPLEFT", 12, -1)
     eb:SetPoint("BOTTOMRIGHT", -12, 1)
-    eb:SetFont(EllesmereUI.EXPRESSWAY, 14, "")
+    eb:SetFont(EllesmereUI.EXPRESSWAY, 15, "")
     eb:SetTextColor(1, 1, 1, 0.9)
     eb:SetAutoFocus(false)
     eb:SetMaxLetters(40)
     d.placeholder = eb:CreateFontString(nil, "ARTWORK")
-    d.placeholder:SetFont(EllesmereUI.EXPRESSWAY, 14, "")
+    d.placeholder:SetFont(EllesmereUI.EXPRESSWAY, 15, "")
     d.placeholder:SetTextColor(1, 1, 1, 0.3)
     d.placeholder:SetPoint("LEFT", eb, "LEFT", 0, 0)
     eb:SetScript("OnTextChanged", function() PaintPlaceholder() end)
@@ -370,13 +378,14 @@ local function Build()
         local icon = d.talentIcons[key]
         if icon then return icon, 0.08, 0.92, 0.08, 0.92 end
     end }
-    d.talentDD = EllesmereUI.BuildDropdownControl(d.talentRow, CTRL_W, level, d.talentValues, d.talentOrder,
+    d.talentDD, d.talentLbl = EllesmereUI.BuildDropdownControl(d.talentRow, CTRL_W, level, d.talentValues, d.talentOrder,
         function() return state.talent end,
         function(v)
             state.talent = v
             PaintPlaceholder()
         end)
     PP.Size(d.talentDD, CTRL_W, CTRL_H)
+    Resize(d.talentLbl, 15)
     PP.Point(d.talentDD, "TOPLEFT", d.talentRow, "TOPLEFT", CTRL_X, 0)
     d.talentDD._ttText = "The saved talent loadout this loadout loads. It sets the loadout's spec."
 
@@ -403,13 +412,13 @@ local function Build()
         chip:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
         d.chips[i] = chip
     end
-    d.runesNowFS = Font(strip, 12, 1, 1, 1, 0.45)
+    d.runesNowFS = Font(strip, 13, 1, 1, 1, 0.45)
     local function Radio(key, text)
         local btn = CreateFrame("Button", nil, d.runesRow)
         btn:SetFrameLevel(level)
         local cb, _, _, apply = EllesmereUI.BuildCheckboxControl(btn, level + 1)
         cb:SetPoint("LEFT", btn, "LEFT", 0, 0)
-        local fs = Font(btn, 13, 1, 1, 1, 0.85)
+        local fs = Font(btn, 14, 1, 1, 1, 0.85)
         fs:SetPoint("LEFT", cb, "RIGHT", 6, 0)
         fs:SetText(EllesmereUI.L(text))
         btn:SetSize(18 + 6 + math.ceil(fs:GetStringWidth() or 100) + 2, 20)
@@ -432,7 +441,7 @@ local function Build()
         local icon = d.gearIcons[key]
         if icon then return icon, 0.08, 0.92, 0.08, 0.92 end
     end }
-    d.gearDD = EllesmereUI.BuildDropdownControl(d.gearRow, CTRL_W, level, d.gearValues, d.gearOrder,
+    d.gearDD, d.gearLbl = EllesmereUI.BuildDropdownControl(d.gearRow, CTRL_W, level, d.gearValues, d.gearOrder,
         function() return state.gear end,
         function(v)
             state.gear = v
@@ -440,13 +449,14 @@ local function Build()
             PaintPlaceholder()
         end)
     PP.Size(d.gearDD, CTRL_W, CTRL_H)
+    Resize(d.gearLbl, 15)
     PP.Point(d.gearDD, "TOPLEFT", d.gearRow, "TOPLEFT", CTRL_X, 0)
     d.gearDD._ttText = "The Equipment Manager set this loadout wears."
-    d.gearHint = Font(d.gearRow, 12, 1, 1, 1, 0.45)
+    d.gearHint = Font(d.gearRow, 13, 1, 1, 1, 0.45)
     d.gearHint:SetPoint("TOPLEFT", d.gearDD, "BOTTOMLEFT", 2, -5)
     d.gearHint:SetText(EllesmereUI.L("The set is named after the loadout."))
 
-    d.errorFS = Font(popup, 12, 1, 1, 1, 1)
+    d.errorFS = Font(popup, 13, 1, 1, 1, 1)
     d.errorFS:SetWidth(CTRL_W)
     d.errorFS:SetJustifyH("LEFT")
 
@@ -456,6 +466,11 @@ local function Build()
     local cancel = EllesmereUI.BuildPopupButton(popup, BTN_W, BTN_H, "Cancel", function() Close() end)
     cancel:SetPoint("RIGHT", save, "LEFT", -10, 0)
     d.save, d.cancel = save, cancel
+    for _, btn in ipairs({ save, cancel }) do
+        for _, r in ipairs({ btn:GetRegions() }) do
+            if r:GetObjectType() == "FontString" then Resize(r, 14) end
+        end
+    end
     popup.CloseButton = cancel
 end
 
@@ -493,11 +508,11 @@ function ns.ShowLoadoutDialog(id, onSaved)
     PaintRunesNow()
     PaintRadios()
     Layout()
-    -- The grey covers the EllesmereUI window only, not the whole screen; the
-    -- dialog centres on it. Without the window (never expected) the shell's
-    -- full-screen anchors stay.
-    local main = EllesmereUI._mainFrame
-    if main and main:IsShown() then
+    -- The grey covers the EllesmereUI window only (its click area, not the
+    -- shadow margin of the art around it) and the dialog centres on it. Without
+    -- the window (never expected) the shell's full-screen anchors stay.
+    local main = EllesmereUI._clickArea or EllesmereUI._mainFrame
+    if main and main:IsVisible() then
         d.dimmer:ClearAllPoints()
         d.dimmer:SetAllPoints(main)
         d.popup:ClearAllPoints()

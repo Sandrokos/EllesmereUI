@@ -650,7 +650,7 @@ function R.PageTourSteps(forever)
         { section = "general", anchor = "enable",
           text = "Turn Loadout Manager on here. Auto-Swap decides whether it swaps on its own or asks you first." },
         { section = "loadouts", anchor = "add",
-          text = "Add Loadout saves a loadout: a name, your talents, runes and a gear set. You can also save one from the talent screen." },
+          text = "Add a loadout here. A loadout is a name, talents, runes and a gear set. The talent screen's Save Loadout button makes one too." },
         { section = "loadouts", anchor = "gearColumn",
           text = "Gear sets are made in Blizzard's Equipment Manager (character screen). This column shows the gear set each loadout uses." },
         { section = "loadouts", anchor = "switch",
