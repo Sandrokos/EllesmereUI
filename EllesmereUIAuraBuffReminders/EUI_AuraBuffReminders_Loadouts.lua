@@ -18,6 +18,8 @@ local API = {}
 ns.Loadouts = API
 -- Decisions kept free of the game's API (EUI_AuraBuffReminders_LoadoutRules.lua).
 local Rules = ns.LoadoutRules
+-- Saved loadouts and places (EUI_AuraBuffReminders_SavedLoadouts.lua); the tab reaches it as LM.Saved.
+API.Saved = ns.SavedLoadouts
 
 -- Both frames are born here, and both stay inert while the Loadout Manager is
 -- off: the event frame registers events only for live automation, a pending
@@ -929,6 +931,7 @@ end
 
 -- The Equipment Manager's longest set name (its edit box's limit).
 local MAX_SET_NAME = 16
+API.MAX_SET_NAME = MAX_SET_NAME
 
 local function TalentGearStore(create)
     if IS_FOREVER then return nil end
@@ -1033,19 +1036,16 @@ local function SaveGearForLoadout(configID, asNew)
     local store = TalentGearStore(true)
     if not store then return false, "noloadout" end
     local linked = store[configID]
-    local setID, setName = nil, nil
+    local setID, setName, icon = nil, nil, nil
     if linked and not asNew then setID, setName = GetEquipmentSetIDByName(linked) end
-    if setID then
-        C_EquipmentSet.SaveEquipmentSet(setID)
-    else
-        local maxSets = MAX_EQUIPMENT_SETS_PER_PLAYER
-        local ids = GetEquipmentSetIDs() or NO_ENTRIES
-        if maxSets and #ids >= maxSets then return false, "full" end
+    if not setID then
         setName = FreeSetName(loadoutName)
         local spec = ConfigSpec(configID)
-        local icon = spec and select(4, GetSpecializationInfoByID(spec)) or 134400
-        C_EquipmentSet.CreateEquipmentSet(setName, icon)
+        icon = spec and select(4, GetSpecializationInfoByID(spec)) or 134400
     end
+    -- The capture itself is the saved loadouts' (one place writes worn gear).
+    local ok, why = ns.SavedLoadouts.WriteWorn(setID, setName, icon)
+    if not ok then return false, why end
     store[configID] = setName
     return true, setName
 end
@@ -2939,6 +2939,8 @@ local function Edited()
     CancelRequests()
     UpdateRequestEvents()
 end
+-- The saved loadouts' writes end the same way (EUI_AuraBuffReminders_SavedLoadouts.lua).
+API._Edited = Edited
 function API.AddLoadout(gear, talent, acts)
     local ok, why, key = AddLoadout(gear, talent, acts)
     if ok then Edited() end
@@ -3240,10 +3242,59 @@ function API.ResetAll()
     if guid then
         EllesmereUI.ForgetCharField(guid, "loadouts")
         EllesmereUI.ForgetCharField(guid, "talentGear")
+        EllesmereUI.ForgetCharField(guid, "savedLoadouts")
+        EllesmereUI.ForgetCharField(guid, "places")
     end
     NoteCurrentPlace()
     UpdateRequestEvents()
     RequestRefresh()
+end
+
+-- Saved loadouts (owner 2026-12-09, retail): once per character, the old
+-- place loadouts, talent gear links and runes become saved loadouts
+-- (ns.SavedLoadouts.Migrate). It waits, a few tries at most, until the
+-- talent catalog can tell every talent loadout's spec (at login a spec's
+-- list can still be loading), then runs with what it can read; a link
+-- to a talent loadout that is gone for sure is left behind.
+function API._MigrateSaved(tries)
+    local SL = ns.SavedLoadouts
+    if IS_FOREVER or not SL then return end
+    local saved = EllesmereUI.CharData("savedLoadouts", false)
+    if saved and saved.migrated then return end
+    local specs = GetSpecList()
+    local lists = {}
+    for _, spec in ipairs(specs) do
+        local ok, ids = pcall(C_ClassTalents.GetConfigIDsBySpecID, spec.id)
+        lists[#lists + 1] = { ok = ok, ids = ids }
+    end
+    local configs = {}
+    for configID in pairs(TalentGearStore(false) or NO_ENTRIES) do configs[#configs + 1] = configID end
+    for _, list in pairs(Store(false) or NO_ENTRIES) do
+        for _, lo in ipairs(type(list) == "table" and list or NO_ENTRIES) do
+            local id = type(lo) == "table" and type(lo.talent) == "table" and tonumber(lo.talent.configID)
+            if id then configs[#configs + 1] = id end
+        end
+    end
+    local ready, live = #specs > 0, {}
+    for _, configID in ipairs(configs) do
+        live[configID] = Rules.ConfigLiveness(configID, lists)
+        if live[configID] == nil then ready = false end
+    end
+    tries = tries or 0
+    if not ready and tries < 10 then
+        C_Timer.After(3, function() API._MigrateSaved(tries + 1) end)
+        return
+    end
+    local gear = {}
+    for configID, setName in pairs(TalentGearStore(false) or NO_ENTRIES) do
+        if live[configID] ~= false then gear[configID] = setName end
+    end
+    local order = {}
+    for i, spec in ipairs(specs) do order[i] = spec.id end
+    SL.Migrate(GetCurrentSpecID(), order,
+        function(configID) return ConfigName(configID) end,
+        function(configID) return ConfigSpec(configID) or nil end,
+        gear)
 end
 
 -- At login, once the roster can be read: both Auto-Swap channels off (the old
@@ -3265,6 +3316,7 @@ local function Init()
             end
         end
     end
+    API._MigrateSaved()
     if Gen("gearEnabled") == false and Gen("talentEnabled") == false then
         SetGen("enabled", false)
         SetGen("gearEnabled", true)
