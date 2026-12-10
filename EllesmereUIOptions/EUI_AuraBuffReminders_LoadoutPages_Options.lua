@@ -3,9 +3,9 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 --  EUI_AuraBuffReminders_LoadoutPages_Options.lua  --  The Loadout Manager's
 --  category pages (retail, owner 2026-12-07)
 --
---  Dungeons, Raids, PvP and Other: the sub tabs beside Loadouts
---  (EUI_AuraBuffReminders_Loadouts_Options.lua draws the bar and calls
---  ns._BuildLoadoutCategory). Each page edits one spec's bucket: a Default
+--  Dungeons, Raids, PvP and Other: the ACTIVITIES section of the Loadout
+--  Manager page (EUI_AuraBuffReminders_Loadouts_Options.lua calls
+--  ns._BuildLoadoutCategory, which draws the switcher). Each page edits one spec's bucket: a Default
 --  row, then one row per place (a raid's bosses each have their own), each
 --  with a talent loadout and a gear set. A row with both None falls back to
 --  its category's default, and its pickers say which.
@@ -35,12 +35,39 @@ local function TalentText(lo)
     return lo and lo.talent and (LM.TalentDisplayName(lo.talent) or lo.talent.name) or nil
 end
 
+-- The category the ACTIVITIES section shows, kept for the session.
+local pageCategory = "dungeons"
+local CATEGORIES = { "dungeons", "raids", "pvp", "other" }
+local CATEGORY_LABELS = { dungeons = "Dungeons", raids = "Raids", pvp = "PvP", other = "Other" }
+
+-- The ACTIVITIES section's body (the page's foldable sections, owner
+-- 2026-12-09): with no category given, the Dungeons | Raids | PvP | Other
+-- switcher over the category it picks. The search pre-build indexes none.
 function ns._BuildLoadoutCategory(parent, y, category)
+    if EllesmereUI._prebuilding then return y end
     local W = EllesmereUI.Widgets
     local CardRow = ns.CardRow
     local fontPath = EllesmereUI.GetFontPath("auraBuff") or EllesmereUI.EXPRESSWAY
     local outline = EllesmereUI.GetFontOutlineFlag("auraBuff")
     local _, h
+
+    if not category then
+        local BTN_W, BTN_H = 110, 26
+        y = y - 10
+        local seg = EllesmereUI.BuildSegmentedControl({
+            parent = parent, keys = CATEGORIES, labels = CATEGORY_LABELS,
+            width = BTN_W * #CATEGORIES, square = true, height = BTN_H,
+            getChecked = function(key) return pageCategory == key end,
+            onToggle = function(key)
+                if pageCategory == key then return end
+                pageCategory = key
+                Refresh(true)
+            end,
+        })
+        seg:SetPoint("TOP", parent, "TOP", 0, y)
+        y = y - (BTN_H + 12)
+        category = pageCategory
+    end
 
     ---------------------------------------------------------------------------
     --  The spec these rows edit: yours first.
