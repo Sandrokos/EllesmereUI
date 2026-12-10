@@ -108,7 +108,8 @@ local lastPlaceKey, lastSpecID
 -- place where the player last picked a loadout of their own (a place check
 -- there asks before undoing it). Forward: defined by the swap logic.
 local lastActiveBySpec, settleSpecID, playerPickedPlace = {}, nil, nil
--- The talent load this module started last ({ specID, configID, placeGear }),
+-- The talent load this module started last ({ specID, configID, placeGear,
+-- placeRunes }),
 -- so a load that lands after its request ended still reads as ours.
 local managerLoad
 local OnLoadoutActive, NoteActiveLoadout, QueueLoadoutSettle
@@ -238,7 +239,8 @@ end
 -- spec is part of a request's context), so the landing is matched here.
 local ownSwitch = nil
 -- Retail: Switch.pending, the spec change the tab's Switch started to reach a talent loadout
--- of another spec ({ specID, configID, fromSpecID, castGUID }), until that
+-- of another spec ({ specID, configID, fromSpecID, castGUID, placeGear,
+-- placeRunes }), until that
 -- spec lands, another spec lands, its cast fails or SWITCH_TIMEOUT passes
 -- (owner 2026-12-07).
 local Switch = { pending = nil, TIMEOUT = 20 } -- the spec change cast is 5 seconds
@@ -1119,39 +1121,44 @@ local function HeldIn(key, act)
         if type(lo.acts) == "table" and lo.acts[act] then return lo end
     end
 end
--- The loadout that applies to an activity: the current bucket's, or on WoW
--- Forever the shared bucket's where the spec group holds none.
-local function LoadoutFor(act, bucket)
-    if not act then return nil end
-    bucket = bucket or BucketKey()
-    local lo = HeldIn(bucket, act)
-    if not lo and IS_FOREVER then lo = HeldIn(SHARED_BUCKET, act) end
-    -- Retail: a place with none of its own takes its category's default (the
-    -- Mythic+ default: this season's dungeons only).
-    local def = not lo and not IS_FOREVER and Rules.FallbackKey(act, function(id)
-        for _, d in ipairs(API.SeasonDungeons()) do
-            if d.id == id then return true end
-        end
-        return false
-    end)
-    if def then lo = HeldIn(bucket, def) end
+-- Retail: a saved loadout (ns.SavedLoadouts) in the shape the place checks
+-- read: { id, name, gear, runes, talent = { configID, name, specID } or nil }.
+-- One table per saved loadout, refreshed on each call, so the raid picker can
+-- group bosses by it.
+Switch.shaped = setmetatable({}, { __mode = "k" })
+function Switch.Shape(saved)
+    if type(saved) ~= "table" then return nil end
+    local lo = Switch.shaped[saved]
+    if not lo then
+        lo = {}
+        Switch.shaped[saved] = lo
+    end
+    lo.id, lo.name, lo.gear, lo.runes = saved.id, saved.name, saved.gear, saved.runes
+    local configID = tonumber(saved.configID)
+    lo.talent = configID and { configID = configID, name = saved.talentName, specID = tonumber(saved.specID) } or nil
     return lo
 end
--- Retail: another spec's loadout for an activity your spec holds nothing
--- for (its own or its category default), when it brings talents: the spec
--- and the loadout, or nil. The open world and Riding are no content.
-function Switch.OtherSpecFor(act)
-    if IS_FOREVER or not act or act == "world" or act == "riding" then return nil end
-    local current = GetCurrentSpecID()
-    local specs, found = {}, {}
-    for _, spec in ipairs(GetSpecList()) do
-        local lo = spec.id ~= current and LoadoutFor(act, spec.id) or nil
-        local talent = lo and type(lo.talent) == "table" and tonumber(lo.talent.configID) and true or false
-        specs[#specs + 1] = { id = spec.id, talent = talent }
-        found[spec.id] = lo
+-- Retail: the saved loadout a place key picks, shaped, or nil.
+function Switch.PlaceOf(key)
+    local SL = API.Saved
+    return Switch.Shape(SL.Get(SL.Place(key)))
+end
+-- The loadout that applies to an activity: the current bucket's, or on WoW
+-- Forever the shared bucket's where the spec group holds none. Retail: the
+-- place's saved loadout, in any spec, else its category's default (the
+-- Mythic+ default: this season's dungeons only); bucket is not read.
+local function LoadoutFor(act, bucket)
+    if not act then return nil end
+    if not IS_FOREVER then
+        return (Rules.PlaceLookup(act, Rules.FallbackKey(act, function(id)
+            for _, d in ipairs(API.SeasonDungeons()) do
+                if d.id == id then return true end
+            end
+            return false
+        end), Switch.PlaceOf))
     end
-    local pick = Rules.OtherSpecPick({ own = LoadoutFor(act) ~= nil, current = current, specs = specs })
-    if pick then return pick, found[pick] end
+    bucket = bucket or BucketKey()
+    return HeldIn(bucket, act) or HeldIn(SHARED_BUCKET, act)
 end
 -- WoW Forever: the other spec group's loadout that brings its talents to an
 -- activity (entering switches to that group). Asked only where LoadoutFor
@@ -1186,7 +1193,9 @@ local function GetAssignedTalentForContext(ctx)
     if ctx.inInstance and not ctx.instanceID then return nil, "missing-instance-id" end
     local act = ActivityFor(ctx)
     local lo = PlaceLoadoutFor(ctx, act) or SwitchingLoadoutFor(act)
-    if lo and lo.talent and TalentMatchesSpec(lo.talent, GetCurrentSpecID()) then return lo.talent, "activity", act end
+    -- Any spec's (WoW Forever: any group's): the place check asks for a spec
+    -- change first, and drops talents that cannot apply (Switch.Enter).
+    if lo and lo.talent then return lo.talent, "activity", act end
     return nil, "unassigned"
 end
 
@@ -1270,7 +1279,7 @@ local function CompleteTalentRequest(request)
     -- The loadout is active: its linked gear follows when the place named
     -- none (Gear Follows Talents). The gear channel is free again by now.
     if not IS_FOREVER and request.specID and request.configID then
-        OnLoadoutActive("manager", request.specID, request.configID, request.placeGear)
+        OnLoadoutActive("manager", request.specID, request.configID, request.placeGear, request.placeRunes)
         managerLoad = nil
     end
 end
@@ -1546,7 +1555,10 @@ TryLoadTalentLoadout = function(request)
             -- its gear follows from here.
             if Rules.AppliedPickFollows(request) then
                 Switch.Trace(true, ("%s already in place: its gear follows"):format(tostring(loadout.name)))
-                OnLoadoutActive("manager", loadout.specID, loadout.configID, request.placeGear)
+                OnLoadoutActive("manager", loadout.specID, loadout.configID, request.placeGear, request.placeRunes)
+            elseif request.placeRunes then
+                -- A place's talents already on: its runes go on now.
+                Runes.ApplyPlace(request.placeRunes, loadout.specID)
             end
             return
         end
@@ -1569,7 +1581,8 @@ TryLoadTalentLoadout = function(request)
     request.commitSignal, request.commitCastGUID, request.commitFailed = nil, nil, nil
     request.commitCastSucceeded, request.updatedAfterCast, request.casting = nil, nil, nil
     UpdateRequestEvents()
-    managerLoad = { specID = loadout.specID, configID = loadout.configID, placeGear = request.placeGear }
+    managerLoad = { specID = loadout.specID, configID = loadout.configID, placeGear = request.placeGear,
+        placeRunes = request.placeRunes }
     local okLoad = pcall(C_ClassTalents.SwitchToLoadoutByName, loadout.name)
     Switch.Trace(request, ("SwitchToLoadoutByName(%s) -> %s, commit failed %s, casting %s"):format(
         tostring(loadout.name), tostring(okLoad), tostring(request.commitFailed), tostring(request.casting)))
@@ -1655,7 +1668,7 @@ end
 -- click outside skips the swap until the next one. A newer prompt, new
 -- intent (CancelRequests) or the mode leaving Ask closes an open one without
 -- an answer.
-local function ShowSwapPrompt(where, setName, talentStored, onYes, specName)
+local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, runes)
     CloseSwapPrompt()
     local lines = {}
     if specName then lines[#lines + 1] = EllesmereUI.Lf("Spec: %s", Hi(specName)) end
@@ -1663,6 +1676,7 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes, specName)
     if talentStored then
         lines[#lines + 1] = EllesmereUI.Lf("Talents: %s", Hi(TalentDisplayName(talentStored) or "?"))
     end
+    if runes then lines[#lines + 1] = EllesmereUI.Lf("Runes: %s", Hi(EllesmereUI.L("Omnium Folio"))) end
     local handle
     handle = EllesmereUI:ShowConfirmPopup({
         title       = "Loadout Manager",
@@ -1710,7 +1724,37 @@ function Runes.ApplyFor(specID, configID)
     end
 end
 
-OnLoadoutActive = function(by, specID, configID, placeGear)
+-- A place's saved loadout's runes (retail, owner 2026-12-09): put on with
+-- its talents (once they land) or alone, whatever Runes Follow Talents says.
+-- In combat it waits, and goes on after combat only in the same spec.
+function Runes.ApplyPlace(saved, specID)
+    if IS_FOREVER or type(saved) ~= "table" or not next(saved) or not Gen("enabled") or KeystoneRunning() then return end
+    if InCombatLockdown() then
+        CombatQueue.Defer("folioRunes", function()
+            if GetCurrentSpecID() == specID then Runes.ApplyPlace(saved, specID) end
+        end)
+        return
+    end
+    local result = ns.Folio.Apply(saved)
+    Switch.Trace(true, ("place runes: %s"):format(tostring(result)))
+    if result == "applied" then
+        Announce(EllesmereUI.L("Applied Omnium Folio runes."))
+    elseif result == "failed" then
+        Print(EllesmereUI.L("Could not apply Omnium Folio runes."))
+    end
+end
+-- Whether a place's saved runes differ from the runes on now: never with no
+-- runes, nor while the Folio is locked.
+function Runes.Differ(saved)
+    if IS_FOREVER or type(saved) ~= "table" or not next(saved) then return false end
+    local configID = ns.Folio.ConfigID()
+    if not configID then return false end
+    return #Rules.RuneChanges(saved, ns.Folio.ReadNodes(configID)) > 0
+end
+
+-- placeRunes (retail): the runes of the place's saved loadout this module
+-- loaded, which stand in for the talent loadout's own (Runes Follow Talents).
+OnLoadoutActive = function(by, specID, configID, placeGear, placeRunes)
     if specID and configID then lastActiveBySpec[specID] = configID end
     -- Switch on its way to another of this spec's loadouts: the one the spec
     -- change landed on is only passing; the pick's runes and gear follow it.
@@ -1721,7 +1765,7 @@ OnLoadoutActive = function(by, specID, configID, placeGear)
     -- Marking the place is Gear Follows Talents' (the settle watch also runs
     -- for runes alone, which must not change how places swap).
     if by ~= "manager" and GearFollowLive() then playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext()) end
-    Runes.ApplyFor(specID, configID)
+    if by == "manager" and placeRunes then Runes.ApplyPlace(placeRunes, specID) else Runes.ApplyFor(specID, configID) end
     if not GearFollowLive() or KeystoneRunning() then return end
     local store = TalentGearStore(false)
     local linked = store and store[configID]
@@ -1774,7 +1818,7 @@ local function SettleLoadout()
     lastActiveBySpec[spec] = configID
     settleSpecID = spec
     if by == "manager" then managerLoad = nil end
-    OnLoadoutActive(by, spec, configID, by == "manager" and own.placeGear or nil)
+    OnLoadoutActive(by, spec, configID, by == "manager" and own.placeGear or nil, by == "manager" and own.placeRunes or nil)
 end
 QueueLoadoutSettle = function()
     if settleQueued or not Runes.FollowLive() then return end
@@ -1867,23 +1911,22 @@ end
 local CheckAndSwap
 local QueueAutoCheck -- forward: the one-per-frame automatic check, below
 
--- Per-boss raid loadouts (retail): whether the current bucket names any boss
--- of a raid.
+-- Per-boss raid loadouts (retail): whether any boss of a raid picks a saved
+-- loadout (the places of every spec are one).
 local function HasBossLoadouts(instanceID)
     local prefix = "rb:" .. instanceID .. ":"
-    for _, lo in ipairs(BucketList(BucketKey())) do
-        if type(lo.acts) == "table" then
-            for act in pairs(lo.acts) do
-                if type(act) == "string" and act:sub(1, #prefix) == prefix then return true end
-            end
-        end
+    for act in pairs(EllesmereUI.CharData("places", false) or NO_ENTRIES) do
+        if type(act) == "string" and act:sub(1, #prefix) == prefix and API.Saved.Place(act) then return true end
     end
     return false
 end
 
--- A loadout's gear and talents, as the picker names it.
+-- A loadout's gear and talents, as the picker names it; another spec's
+-- talents carry their spec's name.
 local function LoadoutLabel(lo)
     local talent = lo.talent and TalentDisplayName(lo.talent)
+    local spec = lo.talent and tonumber(lo.talent.specID)
+    if talent and spec and spec ~= GetCurrentSpecID() then talent = talent .. " (" .. SpecName(spec) .. ")" end
     if lo.gear and talent then return lo.gear .. "  +  " .. talent end
     return lo.gear or talent or "?"
 end
@@ -1898,12 +1941,10 @@ local function RaidBossCheck(ctx, gearOnly)
     if IS_FOREVER or not ctx.inInstance or ActivityFor(ctx) ~= "raid" or not RB.IsSeasonRaid(instanceID) then return false end
     if raidPick and raidPick.instanceID == instanceID then return false end
     if not HasBossLoadouts(instanceID) then return false end
-    local spec = GetCurrentSpecID()
+    -- Each boss's saved loadout, else the raid's Default, in any spec.
     local raidLo = LoadoutFor("raid")
     local function NeedOf(b)
-        local lo = HeldIn(BucketKey(), Rules.BossAct(instanceID, b.encounterID)) or raidLo
-        if lo and lo.talent and not TalentMatchesSpec(lo.talent, spec) then return nil end
-        return lo
+        return Switch.PlaceOf(Rules.BossAct(instanceID, b.encounterID)) or raidLo
     end
     local killed, inRun = RB.Killed(instanceID, ctx.difficultyID)
     local choices = Rules.GroupChoices(Rules.AliveBosses(RB.Bosses(instanceID), killed, inRun), NeedOf)
@@ -1938,7 +1979,18 @@ local function RaidBossCheck(ctx, gearOnly)
         onPick = function(i)
             -- Still where (and on the spec) you were asked.
             if key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
-            raidPick = { instanceID = instanceID, lo = choices[i].lo }
+            local lo = choices[i].lo
+            raidPick = { instanceID = instanceID, lo = lo }
+            -- Another spec's loadout: the click is the confirmation; Switch
+            -- changes spec, its talents, runes and gear following.
+            local talent = Gen("talentEnabled") and lo.talent or nil
+            local spec, talentID = talent and tonumber(talent.specID), talent and tonumber(talent.configID)
+            if spec and spec ~= GetCurrentSpecID() and ConfigSpec(talentID) ~= false then
+                local gear = lo.gear and GetSetInfoByName(lo.gear) and lo.gear or nil
+                local runes = type(lo.runes) == "table" and next(lo.runes) ~= nil and lo.runes or nil
+                API.SwitchToTalentLoadout(spec, talentID, gear, runes)
+                return
+            end
             CheckAndSwap(gearOnly, true)
         end,
         onDismiss = function(why)
@@ -1950,6 +2002,62 @@ local function RaidBossCheck(ctx, gearOnly)
     })
     if not shown then AfterCombat() end
     return true
+end
+
+-- Retail, a place check (owner 2026-12-09): the place's saved loadout, in
+-- any spec, from the set and talents the channels assigned. A piece that no
+-- longer exists is left out, with one warning per place visit. Another
+-- spec's talents are left out where they cannot go (the open world, a
+-- confirmed check, the spec not known yet). Returns Rules.EnterAction's
+-- answer (nil for a confirmed check), then the set, talents and runes left.
+-- "spec": another spec's loadout; its prompt is up (any Auto-Swap mode) and
+-- Yes switches spec, its talents, runes and gear following.
+function Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
+    local act = ActivityFor(ctx)
+    local lo = act and not (ctx.inInstance and not ctx.instanceID) and PlaceLoadoutFor(ctx, act) or nil
+    local runes = lo and Gen("talentEnabled") and type(lo.runes) == "table" and next(lo.runes) ~= nil and lo.runes or nil
+    local missing = {}
+    local configID = talentStored and tonumber(talentStored.configID)
+    if configID and ConfigSpec(configID) == false then
+        missing[#missing + 1] = EllesmereUI.Lf("talent loadout %s", Bad(talentStored.name or configID))
+        talentStored = nil
+    end
+    if lo and setName and not GetSetInfoByName(setName) then
+        missing[#missing + 1] = EllesmereUI.Lf("gear set %s", Bad(setName))
+        setName = nil
+    end
+    local place = BuildPlaceKey(ctx)
+    if #missing > 0 and Switch.missingWarned ~= place then
+        Switch.missingWarned = place
+        API.Say(EllesmereUI.Lf("Loadout %s is missing %s; the rest still swaps.", Hi(lo and lo.name or "?"),
+            table.concat(missing, ", ")), "warning")
+    end
+    local current = GetCurrentSpecID()
+    local pickSpec = talentStored and tonumber(talentStored.specID) or nil
+    local specFree = act == "world" or act == "riding"
+    if pickSpec and pickSpec ~= current and (confirmed or specFree or not current) then
+        talentStored, pickSpec = nil, nil
+    end
+    if confirmed then return nil, setName, talentStored, runes end
+    local differs = (setName and GearNeedsSwap(setName)) or (talentStored and TalentNeedsSwap(talentStored))
+        or Runes.Differ(runes)
+    local action = Rules.EnterAction({ hasPick = (setName or talentStored or runes) ~= nil, pickSpec = pickSpec,
+        currentSpec = current, specFree = specFree, differs = differs and true or false,
+        ask = Gen("askBeforeSwap"), pickedHere = pickedHere })
+    Switch.Trace(true, ("enter: loadout %s, its spec %s (now %s), runes %s, differs %s -> %s"):format(
+        tostring(lo and lo.name), tostring(pickSpec), tostring(current), tostring(runes ~= nil),
+        tostring(differs and true or false), action))
+    if action == "spec" then
+        local key = BuildAutoInstanceKey(ctx)
+        local where = ctx.inInstance and ctx.name or ActivityLabel(act)
+        local talentID, gear = tonumber(talentStored.configID), setName
+        ShowSwapPrompt(where, gear, talentStored, function()
+            -- Still where (and on the spec) you were asked.
+            if key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
+            API.SwitchToTalentLoadout(pickSpec, talentID, gear, runes)
+        end, SpecName(pickSpec), runes ~= nil)
+    end
+    return action, setName, talentStored, runes
 end
 
 CheckAndSwap = function(gearOnly, confirmed)
@@ -1999,27 +2107,15 @@ CheckAndSwap = function(gearOnly, confirmed)
             tostring(held and held.gear), tostring(talentStored and TalentDisplayName(talentStored)),
             tostring(setName), tostring(Gen("askBeforeSwap"))))
     end
-    -- Your spec holds nothing here, another spec does: always ask (a spec
-    -- change), then Switch to it, the place's gear following.
-    if not confirmed and not gearOnly and not IS_FOREVER and Gen("talentEnabled") then
-        local act = ActivityFor(ctx)
-        local otherSpec, otherLo = nil, nil
-        if not PlaceLoadoutFor(ctx, act) then otherSpec, otherLo = Switch.OtherSpecFor(act) end
-        Switch.Trace(true, ("other spec: %s (%s)"):format(tostring(otherSpec),
-            tostring(otherLo and otherLo.talent and otherLo.talent.name)))
-        if otherSpec then
-            local key = BuildAutoInstanceKey(ctx)
-            local where = ctx.inInstance and ctx.name or ActivityLabel(act)
-            local configID, placeGear = tonumber(otherLo.talent.configID), otherLo.gear
-            ShowSwapPrompt(where, placeGear, otherLo.talent, function()
-                if key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
-                API.SwitchToTalentLoadout(otherSpec, configID, placeGear)
-            end, SpecName(otherSpec))
-            return
-        end
+    -- Retail: the place's saved loadout, in any spec. Another spec's asks
+    -- for a spec change whatever the Auto-Swap mode, and that is the check.
+    local action, placeRunes
+    if not IS_FOREVER and not gearOnly then
+        action, setName, talentStored, placeRunes = Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
+        if action == "spec" then return end
     end
     -- Nothing assigned here: silent (most places have nothing assigned).
-    if not setName and not talentStored then return end
+    if not setName and not talentStored and not placeRunes then return end
 
     -- Ask Before Swap, or a place check after the player's own pick here: a
     -- swap that would change something waits for a Yes, wherever it happens.
@@ -2027,7 +2123,9 @@ CheckAndSwap = function(gearOnly, confirmed)
     if not confirmed and (pickedHere or Gen("askBeforeSwap")) then
         local gearAsk = setName and not gearAfterSwitch and GearNeedsSwap(setName) and setName or nil
         local talentAsk = TalentNeedsSwap(talentStored) and talentStored or nil
-        local mode = Rules.RecheckMode({ differs = (gearAsk or talentAsk) ~= nil,
+        local runesAsk = Runes.Differ(placeRunes)
+        -- Retail: Switch.Enter's answer (Rules.EnterAction), runes included.
+        local mode = action or Rules.RecheckMode({ differs = (gearAsk or talentAsk) ~= nil,
             playerPickedHere = pickedHere, askBeforeSwap = Gen("askBeforeSwap") })
         if mode == "none" and pickedHere then return end
         if mode == "ask" then
@@ -2038,7 +2136,7 @@ CheckAndSwap = function(gearOnly, confirmed)
                 -- Still where (and on the spec) you were asked.
                 if key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
                 CheckAndSwap(gearOnly, true)
-            end)
+            end, nil, runesAsk)
             return
         end
     end
@@ -2054,8 +2152,11 @@ CheckAndSwap = function(gearOnly, confirmed)
         -- the talents land (nil: the link's set follows), also while
         -- Auto-Swap leaves gear alone.
         request.placeGear = setName or (not IS_FOREVER and (GetAssignedSetForContext(ctx))) or nil
+        -- The place's runes go on once its talents land (already on: now).
+        if placeRunes and TalentNeedsSwap(talentStored) then request.placeRunes, placeRunes = placeRunes, nil end
         TryLoadTalentLoadout(request)
     end
+    if placeRunes then Runes.ApplyPlace(placeRunes, GetCurrentSpecID()) end
 end
 
 -- One automatic check per frame: the latest request wins, and CancelRequests
@@ -2089,6 +2190,7 @@ local function HandlePossibleInstanceEntry()
     lastPlaceKey = place
     playerPickedPlace = nil -- a new place: the player's pick no longer holds
     managerLoad = nil
+    Switch.missingWarned = nil -- a new visit warns again about a loadout's missing pieces
     lastSpecID = GetCurrentSpecID()
     ownSwitch = nil
     -- A raid boss pick, Not now and the session's kills end with the place
@@ -2318,18 +2420,18 @@ function Switch.Applied(picked)
     HideSpecChangeWarning()
     Switch.PlaceGear(picked.placeGear)
     Switch.Trace(true, ("spec landed on %s: no talent load, its gear follows"):format(tostring(ConfigName(picked.configID))))
-    OnLoadoutActive("manager", picked.specID, picked.configID, picked.placeGear)
+    OnLoadoutActive("manager", picked.specID, picked.configID, picked.placeGear, picked.placeRunes)
     -- Seen here: the settle watch must not take the same loadout for a new
     -- one once its talents land, and send a second equip over this one.
     settleSpecID = picked.specID
 end
-function Switch.Load(specID, configID, placeGear)
+function Switch.Load(specID, configID, placeGear, placeRunes)
     Switch.landing = nil
     Switch.PlaceGear(placeGear)
     local stored = StoreTalentLoadout({ configID = configID, name = ConfigName(configID), specID = specID })
     local request = BeginRequest("talent", stored, EllesmereUI.L("your pick"))
     request.manual = true
-    request.placeGear = placeGear
+    request.placeGear, request.placeRunes = placeGear, placeRunes
     Switch.Trace(true, ("load %s (config %s, spec %s)"):format(tostring(stored.name), tostring(configID), tostring(specID)))
     TryLoadTalentLoadout(request)
 end
@@ -2405,7 +2507,7 @@ local function OnSpecChanged()
             Switch.Trace(true, ("wait for the new spec: try %d, listed %s, settled %s -> %s"):format(
                 tries, tostring(listed), tostring(settled), step))
             if step == "load" then
-                Switch.Load(picked.specID, picked.configID, picked.placeGear)
+                Switch.Load(picked.specID, picked.configID, picked.placeGear, picked.placeRunes)
             elseif step == "drop" then
                 Switch.landing = nil
                 HideSpecChangeWarning("talents")
@@ -2741,7 +2843,7 @@ function Switch.PreviewRaid()
     if instanceID then
         local raidLo = LoadoutFor("raid")
         local choices = Rules.GroupChoices(RB.Bosses(instanceID), function(b)
-            return HeldIn(BucketKey(), Rules.BossAct(instanceID, b.encounterID)) or raidLo
+            return Switch.PlaceOf(Rules.BossAct(instanceID, b.encounterID)) or raidLo
         end)
         local gearOn, talentOn = Gen("gearEnabled"), Gen("talentEnabled")
         for i, c in ipairs(choices) do
@@ -2776,13 +2878,11 @@ function Switch.PreviewSwap()
     local ctx = GetCurrentInstanceContext()
     local act = ActivityFor(ctx)
     local where = ctx.inInstance and ctx.name or ActivityLabel(act or "world")
-    local lo, specName = act and PlaceLoadoutFor(ctx, act) or nil, nil
-    if not lo then
-        local spec, other = Switch.OtherSpecFor(act)
-        if spec then lo, specName = other, SpecName(spec) end
-    end
-    lo = lo or BucketList(BucketKey())[1]
+    -- The place's saved loadout (any spec), else the first saved one.
+    local lo = act and PlaceLoadoutFor(ctx, act) or Switch.Shape((API.Saved.List() or NO_ENTRIES)[1])
     local gear, talent = lo and lo.gear, lo and lo.talent
+    local spec = talent and tonumber(talent.specID)
+    local specName = spec and spec ~= GetCurrentSpecID() and SpecName(spec) or nil
     if not gear and not talent then
         gear, talent = EllesmereUI.L("Sample gear"), { name = EllesmereUI.L("Sample talents") }
     end
@@ -3110,8 +3210,9 @@ function API.StopTracking(configID)
     API.SetTalentGear(configID, nil)
 end
 -- Switch: makes a talent loadout active, changing spec first when it is
--- another spec's. Returns Rules.SwitchStep's answer, or "failed".
-function API.SwitchToTalentLoadout(specID, configID, placeGear)
+-- another spec's. Returns Rules.SwitchStep's answer, or "failed". placeGear
+-- and placeRunes (a place's saved loadout's) go on once the talents land.
+function API.SwitchToTalentLoadout(specID, configID, placeGear, placeRunes)
     specID, configID = tonumber(specID), tonumber(configID)
     if IS_FOREVER or not (specID and configID) then return "failed" end
     local current = GetCurrentSpecID()
@@ -3123,7 +3224,7 @@ function API.SwitchToTalentLoadout(specID, configID, placeGear)
     Switch.Trace(true, ("Switch: spec %s -> %s, config %s -> %s"):format(tostring(current), tostring(specID),
         tostring(configID), tostring(step)))
     if step == "load" then
-        Switch.Load(specID, configID, placeGear)
+        Switch.Load(specID, configID, placeGear, placeRunes)
     elseif step == "spec" then
         local index
         local _, _, classID = UnitClass("player")
@@ -3131,7 +3232,8 @@ function API.SwitchToTalentLoadout(specID, configID, placeGear)
             if C_SpecializationInfo.GetSpecializationInfo(i) == specID then index = i break end
         end
         if not index then return "failed" end
-        local pending = { specID = specID, configID = configID, fromSpecID = current, placeGear = placeGear }
+        local pending = { specID = specID, configID = configID, fromSpecID = current, placeGear = placeGear,
+            placeRunes = placeRunes }
         Switch.pending = pending
         UpdateRequestEvents()
         -- A spec change that never lands (refused without a cast, or a cast
