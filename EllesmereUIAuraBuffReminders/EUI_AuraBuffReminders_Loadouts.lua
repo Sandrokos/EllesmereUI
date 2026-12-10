@@ -1983,10 +1983,11 @@ local function RaidBossCheck(ctx, gearOnly)
             raidPick = { instanceID = instanceID, lo = lo }
             -- Another spec's loadout: the click is the confirmation; Switch
             -- changes spec, its talents, runes and gear following.
-            local talent = Gen("talentEnabled") and lo.talent or nil
+            -- Any Auto-Swap mode: the whole loadout goes on.
+            local talent = lo.talent
             local spec, talentID = talent and tonumber(talent.specID), talent and tonumber(talent.configID)
-            if spec and spec ~= GetCurrentSpecID() and ConfigSpec(talentID) ~= false then
-                local gear = lo.gear and GetSetInfoByName(lo.gear) and lo.gear or nil
+            if spec and spec ~= GetCurrentSpecID() and not Switch.TalentMissing(talentID) then
+                local gear = lo.gear and not Switch.GearMissing(lo.gear) and lo.gear or nil
                 local runes = type(lo.runes) == "table" and next(lo.runes) ~= nil and lo.runes or nil
                 API.SwitchToTalentLoadout(spec, talentID, gear, runes)
                 return
@@ -2004,27 +2005,46 @@ local function RaidBossCheck(ctx, gearOnly)
     return true
 end
 
+-- Retail: a saved loadout's piece is missing only once the game's data has
+-- loaded (at login or a reload the lists can still be empty): a talent
+-- loadout no spec's list holds while some list holds any, a gear set the
+-- ready Equipment Manager does not have. Unsure: not missing (the request's
+-- own "not available yet" wait handles it).
+function Switch.TalentMissing(configID)
+    configID = tonumber(configID)
+    if not configID or ConfigSpec(configID) ~= false then return false end
+    for _, spec in ipairs(GetSpecList()) do
+        local ok, ids = pcall(C_ClassTalents.GetConfigIDsBySpecID, spec.id)
+        if ok and type(ids) == "table" and #ids > 0 then return true end
+    end
+    return false
+end
+function Switch.GearMissing(setName)
+    return setName ~= nil and EquipmentCacheReady(true) and not GetSetInfoByName(setName) or false
+end
+
 -- Retail, a place check (owner 2026-12-09): the place's saved loadout, in
 -- any spec, from the set and talents the channels assigned. A piece that no
 -- longer exists is left out, with one warning per place visit. Another
--- spec's talents are left out where they cannot go (the open world, a
--- confirmed check, the spec not known yet). Returns Rules.EnterAction's
--- answer (nil for a confirmed check), then the set, talents and runes left.
--- "spec": another spec's loadout; its prompt is up (any Auto-Swap mode) and
--- Yes switches spec, its talents, runes and gear following.
+-- spec's loadout brings up the spec prompt whatever the Auto-Swap mode
+-- (its spec is the loadout's own, read past the channels): "spec", and Yes
+-- switches spec, its talents, runes and gear following. Elsewhere another
+-- spec's talents are left out (the open world, a confirmed check, the spec
+-- not known yet). Returns Rules.EnterAction's answer (nil for a confirmed
+-- check), then the set, talents and runes left.
 function Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
     local act = ActivityFor(ctx)
     local lo = act and not (ctx.inInstance and not ctx.instanceID) and PlaceLoadoutFor(ctx, act) or nil
-    local runes = lo and Gen("talentEnabled") and type(lo.runes) == "table" and next(lo.runes) ~= nil and lo.runes or nil
+    local loTalent, loGear = lo and lo.talent, lo and lo.gear
     local missing = {}
-    local configID = talentStored and tonumber(talentStored.configID)
-    if configID and ConfigSpec(configID) == false then
-        missing[#missing + 1] = EllesmereUI.Lf("talent loadout %s", Bad(talentStored.name or configID))
-        talentStored = nil
+    if loTalent and Switch.TalentMissing(loTalent.configID) then
+        missing[#missing + 1] = EllesmereUI.Lf("talent loadout %s", Bad(loTalent.name or loTalent.configID))
+        loTalent, talentStored = nil, nil
     end
-    if lo and setName and not GetSetInfoByName(setName) then
-        missing[#missing + 1] = EllesmereUI.Lf("gear set %s", Bad(setName))
-        setName = nil
+    if loGear and Switch.GearMissing(loGear) then
+        missing[#missing + 1] = EllesmereUI.Lf("gear set %s", Bad(loGear))
+        if setName == loGear then setName = nil end
+        loGear = nil
     end
     local place = BuildPlaceKey(ctx)
     if #missing > 0 and Switch.missingWarned ~= place then
@@ -2032,8 +2052,10 @@ function Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
         API.Say(EllesmereUI.Lf("Loadout %s is missing %s; the rest still swaps.", Hi(lo and lo.name or "?"),
             table.concat(missing, ", ")), "warning")
     end
+    local loRunes = lo and type(lo.runes) == "table" and next(lo.runes) ~= nil and lo.runes or nil
+    local runes = Gen("talentEnabled") and loRunes or nil
     local current = GetCurrentSpecID()
-    local pickSpec = talentStored and tonumber(talentStored.specID) or nil
+    local pickSpec = loTalent and tonumber(loTalent.specID) or nil
     local specFree = act == "world" or act == "riding"
     if pickSpec and pickSpec ~= current and (confirmed or specFree or not current) then
         talentStored, pickSpec = nil, nil
@@ -2041,21 +2063,24 @@ function Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
     if confirmed then return nil, setName, talentStored, runes end
     local differs = (setName and GearNeedsSwap(setName)) or (talentStored and TalentNeedsSwap(talentStored))
         or Runes.Differ(runes)
-    local action = Rules.EnterAction({ hasPick = (setName or talentStored or runes) ~= nil, pickSpec = pickSpec,
-        currentSpec = current, specFree = specFree, differs = differs and true or false,
+    local action = Rules.EnterAction({ hasPick = (setName or talentStored or runes or pickSpec) ~= nil,
+        pickSpec = pickSpec, currentSpec = current, specFree = specFree, differs = differs and true or false,
         ask = Gen("askBeforeSwap"), pickedHere = pickedHere })
-    Switch.Trace(true, ("enter: loadout %s, its spec %s (now %s), runes %s, differs %s -> %s"):format(
-        tostring(lo and lo.name), tostring(pickSpec), tostring(current), tostring(runes ~= nil),
-        tostring(differs and true or false), action))
+    if Switch.tracing then
+        Switch.Trace(true, ("enter: loadout %s, its spec %s (now %s), runes %s, differs %s -> %s"):format(
+            tostring(lo and lo.name), tostring(pickSpec), tostring(current), tostring(runes ~= nil),
+            tostring(differs and true or false), action))
+    end
     if action == "spec" then
+        -- The whole loadout, whatever the channels: the prompt names it.
         local key = BuildAutoInstanceKey(ctx)
         local where = ctx.inInstance and ctx.name or ActivityLabel(act)
-        local talentID, gear = tonumber(talentStored.configID), setName
-        ShowSwapPrompt(where, gear, talentStored, function()
+        local talentID = tonumber(loTalent.configID)
+        ShowSwapPrompt(where, loGear, loTalent, function()
             -- Still where (and on the spec) you were asked.
             if key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
-            API.SwitchToTalentLoadout(pickSpec, talentID, gear, runes)
-        end, SpecName(pickSpec), runes ~= nil)
+            API.SwitchToTalentLoadout(pickSpec, talentID, loGear, loRunes)
+        end, SpecName(pickSpec), loRunes ~= nil)
     end
     return action, setName, talentStored, runes
 end
@@ -2406,8 +2431,9 @@ end
 -- Loads a talent loadout the player picked on the tab (Switch): a pick of
 -- the player's, so the place's own swap asks before undoing it.
 function Switch.PlaceGear(placeGear)
-    -- An offer from a place another spec holds: that place's gear too.
-    if placeGear and Gen("gearEnabled") and GearNeedsSwap(placeGear) then
+    -- An offer from a place another spec holds: that place's gear too, in
+    -- any Auto-Swap mode (the prompt or the picker named it, owner 2026-12-09).
+    if placeGear and GearNeedsSwap(placeGear) then
         local gearRequest = BeginRequest("gear", placeGear, EllesmereUI.L("your pick"))
         gearRequest.manual = true
         TryEquipSet(gearRequest)
