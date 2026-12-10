@@ -568,6 +568,16 @@ function R.LoadoutsOnConfig(list, configID)
     return ids
 end
 
+-- Gear / Runes Follow Talents (owner 2026-12-09): the saved loadout whose
+-- gear and runes follow talents that became active, or nil. Only talents
+-- loaded outside the manager (by "player" or "spec") follow, and only when
+-- exactly one loadout uses them (ids: LoadoutsOnConfig's); several: nothing.
+function R.FollowLoadoutID(by, ids)
+    if by ~= "player" and by ~= "spec" then return nil end
+    if type(ids) ~= "table" or #ids ~= 1 then return nil end
+    return ids[1]
+end
+
 -- The loadout a place holds, else its category Default: lo, "place" |
 -- "default", or nil. loadoutOf(key) maps a place key to its loadout.
 function R.PlaceLookup(act, defaultKey, loadoutOf)

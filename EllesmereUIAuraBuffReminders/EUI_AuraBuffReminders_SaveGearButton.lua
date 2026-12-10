@@ -45,7 +45,10 @@ function LM.PromptSaveGear(configID)
     if not configID then return Print(EllesmereUI.L(FAILURES.noloadout), "warning") end
     if InCombatLockdown() then return Print(EllesmereUI.L(FAILURES.combat), "warning") end
     local set = LM.GetTalentGear(configID)
-    local others = set and LM.SetUsers(set, configID) or 0
+    -- Other users: every saved loadout naming the set but the one these
+    -- talents' gear goes with.
+    local own = LM.FollowLoadout("player", configID)
+    local others = set and LM.SetUsers(set, own and own.id) or 0
     if others == 0 then return Save(configID, false) end
     EllesmereUI:ShowConfirmPopup({
         title = "Save Gear",

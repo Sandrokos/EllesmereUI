@@ -940,11 +940,11 @@ local function TalentGearStore(create)
     return EllesmereUI.CharData("talentGear", create)
 end
 
--- Gear Follows Talents can act: on, with at least one link.
+-- Gear Follows Talents can act: on, with at least one saved loadout holding
+-- talents and gear (the old "talentGear" links are no longer read).
 local function GearFollowLive()
     if IS_FOREVER or not (Gen("enabled") and Gen("gearFollowsTalents")) then return false end
-    local store = TalentGearStore(false)
-    return (store and next(store) ~= nil) and true or false
+    return API.AnyOnConfig("gear")
 end
 
 -- Omnium Folio runes (retail, owner 2026-12-03): each saved talent loadout's
@@ -966,8 +966,33 @@ function Runes.Live()
     return not IS_FOREVER and Gen("enabled") and Gen("runesFollowTalents") and true or false
 end
 
--- Either follower can act: the settle watch runs for both.
-function Runes.FollowLive() return GearFollowLive() or Runes.Live() end
+-- Either follower can act: the settle watch runs for both. Runes follow only
+-- from a saved loadout holding talents and runes.
+function Runes.FollowLive()
+    return GearFollowLive() or (Runes.Live() and API.AnyOnConfig("runes"))
+end
+
+-- Whether a saved loadout with talents holds field ("gear" or "runes").
+function API.AnyOnConfig(field)
+    local SL = API.Saved
+    if IS_FOREVER or not SL then return false end
+    for _, lo in ipairs(SL.List() or NO_ENTRIES) do
+        local v = lo.configID and lo[field]
+        if v and (type(v) ~= "table" or next(v) ~= nil) then return true end
+    end
+    return false
+end
+
+-- The saved loadout talent loadout configID's gear and runes follow (Gear /
+-- Runes Follow Talents) when by ("player" or "spec") made it active: the one
+-- loadout using it, else nil (none or several). Also returns how many use it.
+function API.FollowLoadout(by, configID)
+    local SL = API.Saved
+    if IS_FOREVER or not SL or not configID then return nil, 0 end
+    local ids = SL.OnConfig(configID) or NO_ENTRIES
+    local id = Rules.FollowLoadoutID(by, ids)
+    return id and SL.Get(id) or nil, #ids
+end
 
 -- The spec a saved talent loadout belongs to, false when no spec of the class
 -- has it, or nil while a spec's list cannot be read.
@@ -1697,28 +1722,29 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, run
     swapPrompt = handle
 end
 
--- Gear Follows Talents (retail): a saved talent loadout becoming active wears
--- its linked set. by: "manager" (this module's own talent swap for a place;
--- placeGear is the set that place names, which wins), "player" (the talent
--- panel or anything else) or "spec" (the player changed spec). A loadout the
--- player picked marks the place: a place check there asks before undoing it.
--- Runes Follow Talents (retail): a saved talent loadout becoming active puts
--- its saved runes back, whoever changed it. In combat it waits, and goes on
--- after combat only if that loadout is still the active one.
-function Runes.ApplyFor(specID, configID)
-    local store = Runes.Store(false)
-    local saved = store and configID and store[configID]
-    if not saved or not Runes.Live() or KeystoneRunning() then return end
+-- Gear / Runes Follow Talents (retail, owner 2026-12-09): talents loaded
+-- outside the manager that exactly one saved loadout uses put on its gear
+-- and runes (API.FollowLoadout). by: "manager" (this module's own talent
+-- swap; placeGear / placeRunes are its loadout's, sent with it), "player"
+-- (the talent panel or anything else) or "spec" (the player changed spec).
+-- A loadout the player picked marks the place: a place check there asks
+-- before undoing it.
+-- Runes Follow Talents: saved (a saved loadout's runes) goes on. In combat
+-- it waits, and goes on after combat only if that talent loadout is still
+-- the active one.
+function Runes.ApplyFor(specID, configID, saved, name)
+    if type(saved) ~= "table" or not next(saved) or not Runes.Live() or KeystoneRunning() then return end
     if InCombatLockdown() then
         CombatQueue.Defer("folioRunes", function()
             local ok, now = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, specID)
-            if ok and now == configID and GetCurrentSpecID() == specID then Runes.ApplyFor(specID, configID) end
+            if ok and now == configID and GetCurrentSpecID() == specID then Runes.ApplyFor(specID, configID, saved, name) end
         end)
         return
     end
     local result = ns.Folio.Apply(saved)
+    Switch.Trace(true, ("runes follow: %s"):format(tostring(result)))
     if result == "applied" then
-        Announce(EllesmereUI.Lf("Applied Omnium Folio runes for %s.", Hi(ConfigName(configID) or EllesmereUI.L("talent loadout"))))
+        Announce(EllesmereUI.Lf("Applied Omnium Folio runes for %s.", Hi(name or ConfigName(configID) or EllesmereUI.L("talent loadout"))))
     elseif result == "failed" then
         Print(EllesmereUI.L("Could not apply Omnium Folio runes."))
     end
@@ -1752,8 +1778,9 @@ function Runes.Differ(saved)
     return #Rules.RuneChanges(saved, ns.Folio.ReadNodes(configID)) > 0
 end
 
--- placeRunes (retail): the runes of the place's saved loadout this module
--- loaded, which stand in for the talent loadout's own (Runes Follow Talents).
+-- placeRunes (retail): the runes of the saved loadout this module loaded.
+-- The manager's own load brings its loadout's gear and runes and nothing
+-- else; a loadout with no runes leaves the runes alone.
 OnLoadoutActive = function(by, specID, configID, placeGear, placeRunes)
     if specID and configID then lastActiveBySpec[specID] = configID end
     -- Switch on its way to another of this spec's loadouts: the one the spec
@@ -1765,13 +1792,26 @@ OnLoadoutActive = function(by, specID, configID, placeGear, placeRunes)
     -- Marking the place is Gear Follows Talents' (the settle watch also runs
     -- for runes alone, which must not change how places swap).
     if by ~= "manager" and GearFollowLive() then playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext()) end
-    if by == "manager" and placeRunes then Runes.ApplyPlace(placeRunes, specID) else Runes.ApplyFor(specID, configID) end
-    if not GearFollowLive() or KeystoneRunning() then return end
-    local store = TalentGearStore(false)
-    local linked = store and store[configID]
-    local action = Rules.TalentGearAction({ by = by, placeGear = placeGear, linkedGear = linked, followOn = true })
-    if action ~= "equip" or not GearNeedsSwap(linked) then return end
-    local request = BeginRequest("gear", linked, ConfigName(configID) or EllesmereUI.L("talent loadout"))
+    if by == "manager" then
+        if placeRunes then Runes.ApplyPlace(placeRunes, specID) end
+        return
+    end
+    local lo, users = API.FollowLoadout(by, configID)
+    if not lo then
+        if Switch.tracing then
+            Switch.Trace(true, ("talents %s active (%s): %d loadouts use them, nothing follows"):format(
+                tostring(ConfigName(configID)), tostring(by), users))
+        end
+        return
+    end
+    if KeystoneRunning() then return end
+    if lo.runes and Runes.Live() then Runes.ApplyFor(specID, configID, lo.runes, lo.name) end
+    if not (lo.gear and GearFollowLive()) then return end
+    local needed = GearNeedsSwap(lo.gear)
+    Switch.Trace(true, ("gear follows: loadout %s, set %s%s"):format(tostring(lo.name), tostring(lo.gear),
+        needed and "" or " (already worn)"))
+    if not needed then return end
+    local request = BeginRequest("gear", lo.gear, lo.name or ConfigName(configID) or EllesmereUI.L("talent loadout"))
     request.follow = true
     TryEquipSet(request)
 end
@@ -2700,39 +2740,10 @@ EVENT_HANDLERS.EQUIPMENT_SETS_CHANGED = function()
     RequestRefresh()
 end
 
--- Runes Follow Talents: a change to the Omnium Folio's runes is saved to the
--- active talent loadout once the burst of updates is over. Not a commit of
--- ours, not while talents are changing (LastSelected moves before the build
--- lands), not the starter build.
-function Runes.Record()
-    Runes.timer = nil
-    if not Runes.Live() or ns.Folio.applying then return end
-    local talent = requests.talent
-    if (talent and talent.inFlight) or CommitCastRunning() then return end
-    local okStarter, starter = pcall(C_ClassTalents.GetStarterBuildActive)
-    if okStarter and starter then return end
-    -- After a spec change the new spec's loadout counts only once settled
-    -- (settleSpecID moves then): until it lands, the runes on are the old
-    -- spec's and would overwrite the new loadout's.
-    local spec = GetCurrentSpecID()
-    if not spec or settleQueued or settleSpecID ~= spec then return end
-    local ok, configID = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, spec)
-    if not ok or not configID or lastActiveBySpec[spec] ~= configID then return end
-    local runes = ns.Folio.Capture()
-    if not next(runes) then return end
-    Runes.Store(true)[configID] = runes
-    RequestRefresh()
-end
-function Runes.QueueRecord()
-    if Runes.timer then Runes.timer:Cancel() end
-    Runes.timer = C_Timer.NewTimer(1.0, Runes.Record)
-end
-
+-- Runes are no longer recorded when the player changes them (owner
+-- 2026-12-09): a saved loadout's runes change only through its Save, Update
+-- or Edit.
 local function OnTalentCatalog(event, configID)
-    if event == "TRAIT_CONFIG_UPDATED" and configID and not issecretvalue(configID)
-        and not ns.Folio.applying and Runes.Live() and configID == ns.Folio.ConfigID() then
-        Runes.QueueRecord()
-    end
     -- A deleted loadout's gear link and runes go with it; the list's reload
     -- sweeps any the game deleted while the event was not heard.
     if event == "TRAIT_CONFIG_DELETED" and not issecretvalue(configID) then
@@ -3159,9 +3170,19 @@ end
 function API.IsLoadoutActive(specID, configID)
     return Rules.LoadoutActive(specID, GetCurrentSpecID(), API.ActiveTalentConfig(specID), configID)
 end
--- How many others (talent loadouts and place loadouts) use a set.
-function API.SetUsers(setName, exceptConfigID)
-    return Rules.SetUsers(TalentGearStore(false) or NO_ENTRIES, API.Buckets(), setName, tonumber(exceptConfigID))
+-- Whether saved loadout id's talents are the ones loaded: its talent loadout
+-- is its spec's selected one, in the spec you are in. A gear-only loadout
+-- never is.
+function API.LoadoutActive(id)
+    local lo = API.Saved and API.Saved.Get(id)
+    if IS_FOREVER or not (lo and lo.configID and lo.specID) then return false end
+    return API.IsLoadoutActive(lo.specID, lo.configID) and true or false
+end
+-- How many saved loadouts besides exceptID (a saved loadout's id) use a set.
+-- WoW Forever: the place loadouts that name it.
+function API.SetUsers(setName, exceptID)
+    if IS_FOREVER then return Rules.SetUsers(NO_ENTRIES, API.Buckets(), setName, nil) end
+    return API.Saved.SetUsers(setName, exceptID) or 0
 end
 function API.SaveGearForLoadout(configID, asNew)
     local ok, result = SaveGearForLoadout(configID, asNew)
@@ -3276,6 +3297,29 @@ function API.SwitchToTalentLoadout(specID, configID, placeGear, placeRunes)
             UpdateRequestEvents()
             return "failed"
         end
+    end
+    return step
+end
+-- Switch to saved loadout id (retail): its spec and talents (changing spec
+-- first when they are another spec's), then its gear and runes. A gear-only
+-- loadout just equips ("gear"). Returns Rules.SwitchStep's answer, "gear" or
+-- "failed".
+function API.SwitchToLoadout(id)
+    local lo = API.Saved and API.Saved.Get(id)
+    if IS_FOREVER or not lo then return "failed" end
+    local specID = lo.configID and (lo.specID or ConfigSpec(lo.configID)) or nil
+    if not specID then
+        if not lo.gear then return "failed" end
+        if InCombatLockdown() then return "combat" end
+        Switch.Trace(true, ("Switch: gear-only loadout %s, set %s"):format(tostring(lo.name), tostring(lo.gear)))
+        Switch.PlaceGear(lo.gear)
+        return "gear"
+    end
+    local step = API.SwitchToTalentLoadout(specID, lo.configID, lo.gear, lo.runes)
+    -- Its talents are on already: no load comes, so its gear and runes go on now.
+    if step == "active" then
+        Switch.PlaceGear(lo.gear)
+        if lo.runes then Runes.ApplyPlace(lo.runes, specID) end
     end
     return step
 end

@@ -986,7 +986,8 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             local set = LM.GetTalentGear(configID)
             if not set then return Grey(EllesmereUI.L("No gear linked")) end
             if LM.GearMissing(set) then return Red(set .. " (" .. EllesmereUI.L("missing") .. ")") end
-            local others = LM.SetUsers(set, configID)
+            local own = LM.FollowLoadout("player", configID)
+            local others = LM.SetUsers(set, own and own.id)
             if others > 0 then return set .. "  " .. Grey(EllesmereUI.Lf("Shared with %d", others)) end
             return set
         end
@@ -1163,7 +1164,9 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             EllesmereUI.BuildInlineButton(row, "...", function(self) OpenMenu(self, lo, Active()) end,
                 { width = MORE_W, tip = "Save Gear, Copy Gear To, runes and Stop Tracking." })
             EllesmereUI.BuildInlineButton(row, "Switch", function()
-                local step = LM.SwitchToTalentLoadout(specID, lo.configID)
+                -- The saved loadout on these talents brings its gear and runes.
+                local own = LM.FollowLoadout("player", lo.configID)
+                local step = own and LM.SwitchToLoadout(own.id) or LM.SwitchToTalentLoadout(specID, lo.configID)
                 if step == "spec" then
                     LM.Say(EllesmereUI.Lf("Changing specialization, then loading %s.", lo.name), "info")
                 elseif step == "failed" then
