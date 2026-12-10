@@ -326,9 +326,9 @@ function ns._BuildLoadoutCategory(parent, y)
         shade = false
     end
 
-    -- A season raid's header: fold arrow, name and how
-    -- many bosses have their own pick. A click folds it (view state only).
-    local function RaidHeader(raid, n, own)
+    -- A season raid's header: fold arrow and name. A click folds it (view
+    -- state only).
+    local function RaidHeader(raid)
         local row = CardRow(parent, y, SUB_H, false)
         local open = not raidFolded[raid.id]
         local btn = CreateFrame("Button", nil, row)
@@ -341,13 +341,6 @@ function ns._BuildLoadoutCategory(parent, y)
         local fs = Text(btn, 13, 0.85, 0.85, 0.85, 1)
         fs:SetPoint("LEFT", arrow, "RIGHT", 4, 0)
         fs:SetText(raid.name)
-        if n > 0 then
-            local sum = Text(btn, 12, 0.5, 0.5, 0.5, 1)
-            sum:SetPoint("RIGHT", btn, "RIGHT", -SIDE_PAD, 0)
-            sum:SetJustifyH("RIGHT")
-            sum:SetText(own > 0 and EllesmereUI.Lf("%1$d bosses \194\183 %2$d with their own pick", n, own)
-                or EllesmereUI.Lf("%d bosses \194\183 all follow Default", n))
-        end
         local function Hover(on)
             arrow:SetVertexColor(1, 1, 1, on and 1 or 0.7)
             fs:SetTextColor(1, 1, 1, on and 1 or 0.85)
@@ -396,11 +389,7 @@ function ns._BuildLoadoutCategory(parent, y)
         end
         for _, raid in ipairs(Rules.MainRaidFirst(raids, counts)) do
             local bosses = bossesOf[raid.id]
-            local own = 0
-            for _, b in ipairs(bosses) do
-                if LM.Saved.Place(LM.BossAct(raid.id, b.encounterID)) then own = own + 1 end
-            end
-            local open = RaidHeader(raid, #bosses, own)
+            local open = RaidHeader(raid)
             if #bosses == 0 then
                 if open then Note(EllesmereUI.L("The bosses have not loaded yet.")) end
                 if not bossRetry[raid.id] then
