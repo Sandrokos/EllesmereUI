@@ -499,8 +499,12 @@ function R.MigrateToSaved(o)
                 local item = bucket[i]
                 local talent = type(item) == "table" and type(item.talent) == "table" and item.talent or nil
                 local configID = talent and tonumber(talent.configID) or nil
-                if item and (item.gear or configID) then
-                    local pairKey = tostring(configID or "-") .. "|" .. tostring(item.gear or "")
+                -- A talents-only pick wore its talents' gear link (R.TalentGearAction):
+                -- the link is its gear. A pick that names gear keeps its own.
+                local gear = item and item.gear
+                if gear == nil and configID then gear = talentGear[configID] end
+                if item and (gear or configID) then
+                    local pairKey = tostring(configID or "-") .. "|" .. tostring(gear or "")
                     local lo = byKey[pairKey]
                     if not lo then
                         local talentName, specID
@@ -509,7 +513,7 @@ function R.MigrateToSaved(o)
                             specID = (o.specOf and o.specOf(configID)) or tonumber(talent.specID) or tonumber(key)
                             onConfig[configID] = true
                         end
-                        lo = add(item.gear, configID, talentName, specID)
+                        lo = add(gear, configID, talentName, specID)
                         byKey[pairKey] = lo
                     end
                     if type(item.acts) == "table" then

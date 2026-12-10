@@ -3275,7 +3275,9 @@ function API._MigrateSaved(tries)
             if id then configs[#configs + 1] = id end
         end
     end
-    local ready, live = #specs > 0, {}
+    -- The current spec decides a place two specs held: wait for it too.
+    local current = GetCurrentSpecID()
+    local ready, live = #specs > 0 and current ~= nil, {}
     for _, configID in ipairs(configs) do
         live[configID] = Rules.ConfigLiveness(configID, lists)
         if live[configID] == nil then ready = false end
@@ -3291,7 +3293,7 @@ function API._MigrateSaved(tries)
     end
     local order = {}
     for i, spec in ipairs(specs) do order[i] = spec.id end
-    SL.Migrate(GetCurrentSpecID(), order,
+    SL.Migrate(current, order,
         function(configID) return ConfigName(configID) end,
         function(configID) return ConfigSpec(configID) or nil end,
         gear)
