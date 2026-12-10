@@ -431,6 +431,172 @@ function R.SlashCommand(msg)
     return "open"
 end
 
+-------------------------------------------------------------------------------
+--  Saved loadouts (owner 2026-12-09): a loadout is a saved object
+--  { id, name, specID, configID, talentName, gear, runes }; a place maps to
+--  one by id.
+-------------------------------------------------------------------------------
+-- The saved loadouts the old data holds. o = { buckets (per-spec lists of
+-- { gear, talent, acts }), talentGear, talentRunes, current (the spec now
+-- active), specOrder, nameOf(configID), specOf(configID) }. One loadout per
+-- distinct (talents, gear) pair, however many buckets hold it; a place held
+-- by two specs goes to the current spec, else the first in spec order; a
+-- talent link no loadout uses becomes a loadout of its own. Returns
+-- { list = { [id] = lo }, places = { [act] = id }, nextID }.
+function R.MigrateToSaved(o)
+    local list, places, byKey, taken = {}, {}, {}, {}
+    local nextID = 1
+    local buckets = o.buckets or {}
+    local talentGear = o.talentGear or {}
+    local talentRunes = o.talentRunes or {}
+
+    local function uniqueName(base)
+        local name, i = base, 1
+        while taken[name] do
+            i = i + 1
+            name = base .. " " .. i
+        end
+        taken[name] = true
+        return name
+    end
+
+    local function add(gear, configID, talentName, specID)
+        local lo = { id = nextID, specID = specID, configID = configID, talentName = talentName, gear = gear }
+        lo.name = uniqueName(talentName or gear or "Loadout")
+        local runes = configID and talentRunes[configID]
+        if type(runes) == "table" then
+            lo.runes = {}
+            for k, v in pairs(runes) do lo.runes[k] = v end
+        end
+        list[nextID] = lo
+        nextID = nextID + 1
+        return lo
+    end
+
+    -- Buckets: spec order first, then any other, ascending.
+    local keys, seen = {}, {}
+    for _, key in ipairs(o.specOrder or {}) do
+        if buckets[key] ~= nil and not seen[key] then seen[key] = true; keys[#keys + 1] = key end
+    end
+    local rest = {}
+    for key in pairs(buckets) do
+        if not seen[key] then rest[#rest + 1] = key end
+    end
+    table.sort(rest, function(a, b)
+        local na, nb = tonumber(a), tonumber(b)
+        if na and nb then return na < nb end
+        if na or nb then return na ~= nil end
+        return tostring(a) < tostring(b)
+    end)
+    for i = 1, #rest do keys[#keys + 1] = rest[i] end
+
+    local placeBucket = {}
+    local onConfig = {}
+    for _, key in ipairs(keys) do
+        local bucket = buckets[key]
+        if type(bucket) == "table" then
+            for i = 1, #bucket do
+                local item = bucket[i]
+                local talent = type(item) == "table" and type(item.talent) == "table" and item.talent or nil
+                local configID = talent and tonumber(talent.configID) or nil
+                if item and (item.gear or configID) then
+                    local pairKey = tostring(configID or "-") .. "|" .. tostring(item.gear or "")
+                    local lo = byKey[pairKey]
+                    if not lo then
+                        local talentName, specID
+                        if configID then
+                            talentName = (o.nameOf and o.nameOf(configID)) or talent.name
+                            specID = (o.specOf and o.specOf(configID)) or tonumber(talent.specID) or tonumber(key)
+                            onConfig[configID] = true
+                        end
+                        lo = add(item.gear, configID, talentName, specID)
+                        byKey[pairKey] = lo
+                    end
+                    if type(item.acts) == "table" then
+                        for act in pairs(item.acts) do
+                            local holder = placeBucket[act]
+                            if holder == nil or (key == o.current and holder ~= o.current) then
+                                places[act] = lo.id
+                                placeBucket[act] = key
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Links no loadout uses, ascending configID.
+    local links = {}
+    for configID in pairs(talentGear) do
+        local id = tonumber(configID)
+        if id and not onConfig[id] then links[#links + 1] = id end
+    end
+    table.sort(links)
+    for _, configID in ipairs(links) do
+        add(talentGear[configID], configID, o.nameOf and o.nameOf(configID) or nil,
+            o.specOf and o.specOf(configID) or nil)
+    end
+
+    return { list = list, places = places, nextID = nextID }
+end
+
+-- A name for a new Equipment Manager set: base cut to max characters; a name
+-- in taken (a set of names) gets " 2", " 3", the base cut so the result
+-- stays within max.
+function R.NewSetName(base, taken, max)
+    local name = R.TruncateUTF8(base, max)
+    if not taken[name] then return name end
+    local i = 1
+    while true do
+        i = i + 1
+        local suffix = " " .. i
+        local cut = R.TruncateUTF8(base, max - #suffix):gsub("%s+$", "")
+        name = cut .. suffix
+        if not taken[name] then return name end
+    end
+end
+
+-- How Update treats a loadout's gear set: "new" (no set yet), "silent" (no
+-- one else uses it) or "ask" (shared: Cancel / Update / Create New).
+function R.GearUpdateMode(gear, otherUsers)
+    if gear == nil then return "new" end
+    if (otherUsers or 0) == 0 then return "silent" end
+    return "ask"
+end
+
+-- The ids of the loadouts on a talent loadout, ascending.
+function R.LoadoutsOnConfig(list, configID)
+    local ids = {}
+    for id, lo in pairs(list) do
+        if lo.configID == configID then ids[#ids + 1] = id end
+    end
+    table.sort(ids)
+    return ids
+end
+
+-- The loadout a place holds, else its category Default: lo, "place" |
+-- "default", or nil. loadoutOf(key) maps a place key to its loadout.
+function R.PlaceLookup(act, defaultKey, loadoutOf)
+    local lo = loadoutOf(act)
+    if lo then return lo, "place" end
+    if defaultKey then
+        lo = loadoutOf(defaultKey)
+        if lo then return lo, "default" end
+    end
+    return nil
+end
+
+-- What entering a place does with its loadout: "none", "spec" (another
+-- spec's loadout: the spec prompt, unless the place is spec-free), or the
+-- usual recheck ("none", "ask" or "auto").
+-- o = { hasPick, pickSpec, currentSpec, specFree, differs, ask, pickedHere }
+function R.EnterAction(o)
+    if not o.hasPick then return "none" end
+    if o.pickSpec ~= nil and o.pickSpec ~= o.currentSpec and not o.specFree then return "spec" end
+    return R.RecheckMode({ differs = o.differs, playerPickedHere = o.pickedHere, askBeforeSwap = o.ask })
+end
+
 function R.SwitchOnSpec(o)
     local cur = o.currentSpecID
     if cur == nil or cur == o.fromSpecID then return "wait" end
