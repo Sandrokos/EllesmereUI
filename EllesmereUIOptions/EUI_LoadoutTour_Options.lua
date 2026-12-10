@@ -174,7 +174,7 @@ function Place()
 
     local text = EllesmereUI.L(step.text)
     if T.index > 1 and not ns.Loadouts.DB().enabled then
-        text = text .. "\n\n" .. EllesmereUI.L("Turn it on under GENERAL to use this.")
+        text = text .. "\n\n" .. EllesmereUI.L("Enable Loadout Manager under GENERAL to use this.")
     end
     box._msg:SetText(text)
     box._count:SetText(EllesmereUI.Lf("%d of %d", T.index, #T.steps))

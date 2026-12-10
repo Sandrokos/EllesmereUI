@@ -31,7 +31,7 @@ local expandedDone = false
 -- What each step says (R.SetupSteps keys), and the section it points at when
 -- there is no tour to start.
 local TEXTS = {
-    enable = { "Turn it on", "Choose whether it swaps on its own or asks first.", "general" },
+    enable = { "Enable Loadout Manager", "Choose whether it swaps on its own or asks first.", "general" },
     saveLoadout = { "Save a loadout", "Save your current talents, runes and gear as a loadout under Loadouts.", "loadouts" },
     places = { "Pick where each is used", "Dungeons, raids, PvP: places left empty use the default.", "activities" },
     gearSet = { "Make a gear set", "Make a set in the Equipment Manager to link to your talents.", nil },
