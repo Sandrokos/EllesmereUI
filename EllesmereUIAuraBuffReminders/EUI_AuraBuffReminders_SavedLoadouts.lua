@@ -277,6 +277,17 @@ function SL.SetPlace(act, id)
     Edited()
 end
 
+-- Whether any place (a Default row included) picks a loadout.
+function SL.AnyPlace()
+    if IS_FOREVER then return false end
+    local places = Places(false)
+    if not places then return false end
+    for act in pairs(places) do
+        if SL.Place(act) then return true end
+    end
+    return false
+end
+
 -- How many of acts pick a loadout. acts is a list ({ act, ... }) or a set
 -- ({ [act] = true }).
 function SL.PlaceCount(acts)
