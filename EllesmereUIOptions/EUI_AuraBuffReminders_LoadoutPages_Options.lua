@@ -282,6 +282,7 @@ local function BuildControls(parent, y)
     PP.Size(showDD, SHOW_W, 28)
     PP.Point(showDD, "LEFT", showFS, "RIGHT", 10, 0)
     showDD._ttText = "Lists one spec's loadouts in the pickers (gear-only loadouts always show)."
+    showDD._undoView = true -- a view switch: no undo step, no barrier
     if ns.LoadoutTourAnchors then ns.LoadoutTourAnchors.filter = showDD end
 
     local names = {
@@ -401,8 +402,11 @@ function ns._BuildLoadoutCategory(parent, y)
 
     -- The hint under a table with a Default row.
     if category ~= "other" then
-        local hint = Text(parent, 12, 0.5, 0.5, 0.5, 1)
-        hint:SetPoint("TOPLEFT", parent, "TOPLEFT", EllesmereUI.CONTENT_PAD + SIDE_PAD, y - 10)
+        local holder = CreateFrame("Frame", nil, parent)
+        PP.Size(holder, parent:GetWidth() - EllesmereUI.CONTENT_PAD * 2, 30)
+        PP.Point(holder, "TOPLEFT", parent, "TOPLEFT", EllesmereUI.CONTENT_PAD, y)
+        local hint = Text(holder, 12, 0.5, 0.5, 0.5, 1)
+        hint:SetPoint("LEFT", holder, "LEFT", SIDE_PAD, 0)
         hint:SetText(EllesmereUI.L("Grey picks come from Default."))
         y = y - 30
     end
