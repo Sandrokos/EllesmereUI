@@ -1649,16 +1649,25 @@ end
 -- onYes (which checks you are still where you were asked); No or Escape
 -- skips the swap until the next one; a click outside does nothing. A newer
 -- prompt, new intent (CancelRequests) or the mode leaving Ask closes an open
--- one without an answer.
-local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, runes)
+-- one without an answer. lo (retail, a saved loadout, shaped): the prompt
+-- names only it and its spec (the loadout's, else the current one); without
+-- one (the Riding set, WoW Forever) it names the gear, talents and runes.
+local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, runes, lo)
     CloseSwapPrompt()
     local lines = {}
-    if specName then lines[#lines + 1] = EllesmereUI.Lf("Spec: %s", Hi(specName)) end
-    if setName then lines[#lines + 1] = EllesmereUI.Lf("Gear: %s", Hi(setName)) end
-    if talentStored then
-        lines[#lines + 1] = EllesmereUI.Lf("Talents: %s", Hi(TalentDisplayName(talentStored) or "?"))
+    if lo then
+        local spec = lo.talent and tonumber(lo.talent.specID) or GetCurrentSpecID()
+        lines[1] = EllesmereUI.Lf("Loadout: %s", Hi(lo.name or "?"))
+        local name = specName or (spec and SpecName(spec))
+        if name then lines[2] = EllesmereUI.Lf("Spec: %s", Hi(name)) end
+    else
+        if specName then lines[#lines + 1] = EllesmereUI.Lf("Spec: %s", Hi(specName)) end
+        if setName then lines[#lines + 1] = EllesmereUI.Lf("Gear: %s", Hi(setName)) end
+        if talentStored then
+            lines[#lines + 1] = EllesmereUI.Lf("Talents: %s", Hi(TalentDisplayName(talentStored) or "?"))
+        end
+        if runes then lines[#lines + 1] = EllesmereUI.Lf("Runes: %s", Hi(EllesmereUI.L("Omnium Folio"))) end
     end
-    if runes then lines[#lines + 1] = EllesmereUI.Lf("Runes: %s", Hi(EllesmereUI.L("Omnium Folio"))) end
     local handle
     handle = EllesmereUI:ShowConfirmPopup({
         title       = "Loadout Manager",
@@ -2041,7 +2050,7 @@ end
 -- switches spec, its talents, runes and gear following. Elsewhere another
 -- spec's talents are left out (the open world, a confirmed check, the spec
 -- not known yet). Returns Rules.EnterAction's answer (nil for a confirmed
--- check), then the set, talents and runes left.
+-- check), then the set, talents and runes left, and the loadout (shaped).
 function Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
     local act = ActivityFor(ctx)
     local lo = act and not (ctx.inInstance and not ctx.instanceID) and PlaceLoadoutFor(ctx, act) or nil
@@ -2070,7 +2079,7 @@ function Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
     if pickSpec and pickSpec ~= current and (confirmed or specFree or not current) then
         talentStored, pickSpec = nil, nil
     end
-    if confirmed then return nil, setName, talentStored, runes end
+    if confirmed then return nil, setName, talentStored, runes, lo end
     local differs = (setName and GearNeedsSwap(setName)) or (talentStored and TalentNeedsSwap(talentStored))
         or Runes.Differ(runes)
     local action = Rules.EnterAction({ hasPick = (setName or talentStored or runes or pickSpec) ~= nil,
@@ -2090,9 +2099,9 @@ function Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
             -- Still where (and on the spec) you were asked.
             if key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
             API.SwitchToTalentLoadout(pickSpec, talentID, loGear, loRunes)
-        end, SpecName(pickSpec), loRunes ~= nil)
+        end, SpecName(pickSpec), loRunes ~= nil, lo)
     end
-    return action, setName, talentStored, runes
+    return action, setName, talentStored, runes, lo
 end
 
 CheckAndSwap = function(gearOnly, confirmed)
@@ -2144,9 +2153,9 @@ CheckAndSwap = function(gearOnly, confirmed)
     end
     -- Retail: the place's saved loadout, in any spec. Another spec's asks
     -- for a spec change whatever the Auto-Swap mode, and that is the check.
-    local action, placeRunes
+    local action, placeRunes, placeLo
     if not IS_FOREVER and not gearOnly then
-        action, setName, talentStored, placeRunes = Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
+        action, setName, talentStored, placeRunes, placeLo = Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
         if action == "spec" then return end
     end
     -- Nothing assigned here: silent (most places have nothing assigned).
@@ -2171,7 +2180,7 @@ CheckAndSwap = function(gearOnly, confirmed)
                 -- Still where (and on the spec) you were asked.
                 if key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
                 CheckAndSwap(gearOnly, true)
-            end, nil, runesAsk)
+            end, nil, runesAsk, gearKey ~= "riding" and placeLo or nil)
             return
         end
     end
@@ -2900,7 +2909,7 @@ function Switch.PreviewSwap()
     end
     ShowSwapPrompt(where .. " (" .. EllesmereUI.L("preview") .. ")", gear, talent, function()
         Print(EllesmereUI.L("Preview: would swap now."))
-    end, specName)
+    end, specName, nil, lo)
 end
 
 SlashCmdList.EUILOADOUTMANAGER = function(msg)
