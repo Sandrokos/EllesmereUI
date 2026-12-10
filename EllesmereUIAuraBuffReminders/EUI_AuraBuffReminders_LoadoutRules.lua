@@ -630,7 +630,7 @@ function R.SetupSteps(forever, s)
     return {
         { key = "enable", done = s.enabled and true or false, tourStep = 1 },
         { key = "saveLoadout", done = s.saved and true or false, tourStep = 2 },
-        { key = "places", done = s.placed and true or false, tourStep = 6 },
+        { key = "places", done = s.placed and true or false, tourStep = 7 },
     }
 end
 

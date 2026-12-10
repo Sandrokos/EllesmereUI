@@ -265,7 +265,8 @@ end
 
 -- What the button and /elm save do for the selected talents (configID: a
 -- saved talent loadout, the selected one by default): no loadout on them
--- saves one; one updates it; several open a menu to choose (owner).
+-- saves one; one updates it; several open a menu to choose (owner; /elm
+-- save has none, so the menu opens at the cursor).
 function LM.PromptSaveLoadout(configID, owner)
     local specID, why
     configID = tonumber(configID)
@@ -280,23 +281,14 @@ function LM.PromptSaveLoadout(configID, owner)
     local ids = SL.OnConfig(configID) or {}
     if #ids == 1 then return LM.UpdateLoadout(ids[1]) end
     if #ids > 1 then
-        if MenuUtil and MenuUtil.CreateContextMenu and owner then
-            MenuUtil.CreateContextMenu(owner, function(_, root)
+        if MenuUtil and MenuUtil.CreateContextMenu then
+            MenuUtil.CreateContextMenu(owner or UIParent, function(_, root)
                 root:CreateTitle(EllesmereUI.L("Update Loadout"))
                 for _, id in ipairs(ids) do
                     local lo = SL.Get(id)
                     if lo then root:CreateButton(tostring(lo.name), function() LM.UpdateLoadout(id) end) end
                 end
             end)
-        else
-            -- No menu to hang (/elm save): name them; the button chooses.
-            local names = {}
-            for _, id in ipairs(ids) do
-                local lo = SL.Get(id)
-                if lo then names[#names + 1] = tostring(lo.name) end
-            end
-            Print(EllesmereUI.Lf("Several loadouts use these talents (%s): use Update Loadout on the talent screen to choose one.",
-                table.concat(names, ", ")), "warning")
         end
         return
     end

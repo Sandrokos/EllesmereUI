@@ -129,6 +129,7 @@
 %s is also assigned to:
 %s is switched off in this profile, so its spells are skipped.
 %s places: %s
+%s will pick nothing.
 %s won %s
 %s yd
 %s's Birth Day
@@ -1847,7 +1848,6 @@ Set up the Loadout Manager
 Set your character's birthday first, then ask the stars.
 Settings
 Setup: %1$d of %2$d done
-Several loadouts use these talents (%s): use Update Loadout on the talent screen to choose one.
 Several zones match %1$s:
 Shadow
 Shadow Power

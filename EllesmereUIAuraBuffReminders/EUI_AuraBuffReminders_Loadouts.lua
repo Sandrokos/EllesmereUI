@@ -1034,49 +1034,6 @@ local function PruneTalentGear()
     if runes then Rules.PruneLinks(runes, isLive) end
 end
 
--- A set name for a loadout: its name cut to the Equipment Manager's limit
--- (in characters, never inside one),
--- with " (2)", " (3)"... while another set has it.
-local function FreeSetName(base)
-    base = strtrim(tostring(base or ""))
-    if base == "" then base = EllesmereUI.L("Loadout") end
-    local name = Rules.TruncateUTF8(base, MAX_SET_NAME)
-    local n = 1
-    while SetExists(name) do
-        n = n + 1
-        local suffix = " (" .. n .. ")"
-        name = Rules.TruncateUTF8(base, MAX_SET_NAME - #suffix) .. suffix
-    end
-    return name
-end
-
--- Saves worn gear as a talent loadout's linked set: into the set it links,
--- or (none linked, the link's set gone, or asNew) a new set named after the
--- loadout, then linked. Returns true and the set name, or false and why:
--- "combat", "noloadout" or "full".
-local function SaveGearForLoadout(configID, asNew)
-    configID = tonumber(configID)
-    if IS_FOREVER or not configID then return false, "noloadout" end
-    if InCombatLockdown() then return false, "combat" end
-    local loadoutName = ConfigName(configID)
-    if not loadoutName then return false, "noloadout" end
-    local store = TalentGearStore(true)
-    if not store then return false, "noloadout" end
-    local linked = store[configID]
-    local setID, setName, icon = nil, nil, nil
-    if linked and not asNew then setID, setName = GetEquipmentSetIDByName(linked) end
-    if not setID then
-        setName = FreeSetName(loadoutName)
-        local spec = ConfigSpec(configID)
-        icon = spec and select(4, GetSpecializationInfoByID(spec)) or 134400
-    end
-    -- The capture itself is the saved loadouts' (one place writes worn gear).
-    local ok, why = ns.SavedLoadouts.WriteWorn(setID, setName, icon)
-    if not ok then return false, why end
-    store[configID] = setName
-    return true, setName
-end
-
 -- Difficulty IDs that place a run in an activity. Timewalking keeps its
 -- parent instance type and Delves report as scenarios, so both are told by
 -- difficulty. A started key reports Mythic Keystone (8): the same activity as
@@ -1794,6 +1751,16 @@ OnLoadoutActive = function(by, specID, configID, placeGear, placeRunes)
     if by ~= "manager" and GearFollowLive() then playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext()) end
     if by == "manager" then
         if placeRunes then Runes.ApplyPlace(placeRunes, specID) end
+        -- Auto-Swap leaves gear alone: Gear Follows Talents still wears the
+        -- loadout's gear once its talents land (a gear channel that is on
+        -- already equipped it, and a pick's own equip may be on its way).
+        if placeGear and not Gen("gearEnabled") and GearFollowLive() and not KeystoneRunning()
+            and GearNeedsSwap(placeGear) and not (requests.gear and requests.gear.value == placeGear) then
+            Switch.Trace(true, ("gear follows: manager load, set %s"):format(tostring(placeGear)))
+            local request = BeginRequest("gear", placeGear, ConfigName(configID) or EllesmereUI.L("talent loadout"))
+            request.follow = true
+            TryEquipSet(request)
+        end
         return
     end
     local lo, users = API.FollowLoadout(by, configID)
@@ -2869,7 +2836,8 @@ local function OpenSettingsPage()
     end)
 end
 SLASH_EUILOADOUTMANAGER1 = "/elm"
--- /elm save: saves worn gear as the selected talent loadout's linked set.
+-- /elm save: what the talent screen's Save Loadout button does
+-- (API.PromptSaveLoadout, EUI_AuraBuffReminders_SaveLoadoutButton.lua).
 -- Previews (retail, owner 2026-12-07): the real windows, with what applies
 -- here (or sample rows where nothing does); a choice only says what it would
 -- have done, nothing swaps.
@@ -3096,38 +3064,11 @@ function API.AddLoadout(gear, talent, acts)
     if ok then Edited() end
     return ok, why, key
 end
--- Category pages (retail): one place's own loadout in a bucket, the default
--- it falls back to (a raid boss: the season raids' "raid"), and its edits.
+-- The default a place falls back to (retail; a raid boss: the season
+-- raids' "raid").
 function API.DefaultKeyOf(act)
     if Rules.ParseBossAct(act) then return "raid" end
     return Rules.DefaultKeyOf(act)
-end
-function API.PlaceLoadout(bucket, act) return HeldIn(bucket, act) end
-function API.DefaultLoadout(bucket, act)
-    local def = API.DefaultKeyOf(act)
-    return def and HeldIn(bucket, def) or nil
-end
--- talent: a talent loadout ({ configID, name, specID }) or nil; gear: a set
--- name or nil. Both nil clears the place.
-function API.AssignPlace(bucket, act, gear, talent)
-    if IS_FOREVER or bucket == nil or not act then return false end
-    if gear == nil and talent == nil then return API.ClearPlace(bucket, act) end
-    local store = Store(true)
-    if not store then return false end
-    local list = type(store[bucket]) == "table" and store[bucket] or {}
-    store[bucket] = list
-    Rules.AssignPlace(list, act, gear, StoreTalentLoadout(talent), SameTalent)
-    Edited()
-    return true
-end
-function API.ClearPlace(bucket, act)
-    local store = Store(false)
-    local list = store and store[bucket]
-    if type(list) ~= "table" then return false end
-    local held = Rules.ClearPlace(list, act)
-    if #list == 0 then store[bucket] = nil end
-    if held then Edited() end
-    return held
 end
 function API.DeleteLoadout(key, index)
     local ok = DeleteLoadouts(key, index)
@@ -3140,26 +3081,6 @@ function API.ClearBucket(key)
     return ok
 end
 
--- Talent loadout gear (retail; nil or false on WoW Forever).
-function API.GetTalentGear(configID)
-    local store = TalentGearStore(false)
-    return store and store[tonumber(configID)] or nil
-end
--- Links a set to a talent loadout (nil unlinks).
-function API.SetTalentGear(configID, setName)
-    configID = tonumber(configID)
-    if not configID then return false end
-    local store = TalentGearStore(setName ~= nil)
-    if not store then return setName == nil end
-    store[configID] = setName
-    NoteActiveLoadout()
-    Edited()
-    return true
-end
--- Every link, read only: { [configID] = set name }.
-function API.TalentGearLinks()
-    return TalentGearStore(false) or NO_ENTRIES
-end
 -- A spec's saved talent loadouts, { configID, name } by name (retail).
 function API.ListTalentLoadoutsForSpec(specID)
     local list = {}
@@ -3195,84 +3116,8 @@ end
 -- longer exists; false while the game's lists are still loading (retail).
 function API.SavedTalentMissing(configID) return not IS_FOREVER and Switch.TalentMissing(configID) or false end
 function API.SavedGearMissing(setName) return not IS_FOREVER and Switch.GearMissing(setName) or false end
--- How many saved loadouts besides exceptID (a saved loadout's id) use a set.
--- WoW Forever: the place loadouts that name it.
-function API.SetUsers(setName, exceptID)
-    if IS_FOREVER then return Rules.SetUsers(NO_ENTRIES, API.Buckets(), setName, nil) end
-    return API.Saved.SetUsers(setName, exceptID) or 0
-end
-function API.SaveGearForLoadout(configID, asNew)
-    local ok, result = SaveGearForLoadout(configID, asNew)
-    if ok then Edited() end
-    return ok, result
-end
 -- Omnium Folio runes (retail).
 function API.FolioUnlocked() return ns.Folio.ConfigID() ~= nil end
-function API.HasTalentRunes(configID)
-    local store = Runes.Store(false)
-    local saved = store and store[tonumber(configID)]
-    return (saved and next(saved) ~= nil) and true or false
-end
--- A loadout's saved runes for display (ns.Folio.Describe), {} with none.
-function API.GetTalentRunes(configID)
-    local store = Runes.Store(false)
-    return ns.Folio.Describe(store and store[tonumber(configID)])
-end
--- Saves the runes on now as a loadout's: true, or false and "locked" / "empty".
-function API.SaveTalentRunes(configID)
-    configID = tonumber(configID)
-    if IS_FOREVER or not configID or not ns.Folio.ConfigID() then return false, "locked" end
-    local runes = ns.Folio.Capture()
-    if not next(runes) then return false, "empty" end
-    Runes.Store(true)[configID] = runes
-    RequestRefresh()
-    return true
-end
--- Puts a loadout's runes on now: the active loadout only. "applied", "none",
--- "locked", "failed", "combat" or "notactive".
-function API.ApplyTalentRunes(configID)
-    configID = tonumber(configID)
-    local spec = GetCurrentSpecID()
-    if IS_FOREVER or not configID or not spec then return "notactive" end
-    local ok, active = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, spec)
-    if not ok or active ~= configID then return "notactive" end
-    if InCombatLockdown() then return "combat" end
-    local store = Runes.Store(false)
-    local result = ns.Folio.Apply(store and store[configID])
-    RequestRefresh()
-    return result
-end
-function API.ClearTalentRunes(configID)
-    local store = Runes.Store(false)
-    if store and tonumber(configID) then store[tonumber(configID)] = nil end
-    RequestRefresh()
-end
-
--- The tab's talent loadout table (retail, owner 2026-12-07).
--- Tracked: a gear link or saved runes.
-function API.IsTracked(configID)
-    return Rules.IsTracked(API.GetTalentGear(configID) ~= nil, API.HasTalentRunes(configID))
-end
--- The place loadouts that name a talent loadout: { { bucket, index, acts } }.
-function API.TalentUsers(configID)
-    if IS_FOREVER then return {} end
-    return Rules.TalentUsers(API.Buckets(), configID)
-end
--- Links a talent loadout to another's gear set; false when it has none.
-function API.CopyTalentGear(fromConfigID, toConfigID)
-    local set = API.GetTalentGear(fromConfigID)
-    if not set or tonumber(fromConfigID) == tonumber(toConfigID) then return false end
-    return API.SetTalentGear(toConfigID, set)
-end
--- Stop Tracking: forgets the gear link and the runes, nothing else (the
--- Blizzard loadout and the place loadouts naming it stay).
-function API.StopTracking(configID)
-    configID = tonumber(configID)
-    if not configID then return end
-    local store = Runes.Store(false)
-    if store then store[configID] = nil end
-    API.SetTalentGear(configID, nil)
-end
 -- Switch: makes a talent loadout active, changing spec first when it is
 -- another spec's. Returns Rules.SwitchStep's answer, or "failed". placeGear
 -- and placeRunes (a place's saved loadout's) go on once the talents land.
@@ -3489,6 +3334,9 @@ function API._MigrateSaved(tries)
     -- The follow watch depends on the saved loadouts just made (this can run
     -- late, from a retry): register what it needs now.
     UpdateRequestEvents()
+    -- A late migration (a login inside an instance): the place check of the
+    -- login found no saved loadouts, so the place is checked again now.
+    if tries > 0 and AutomationLive() then QueueAutoCheck() end
 end
 
 -- At login, once the roster can be read: both Auto-Swap channels off (the old

@@ -6,8 +6,9 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 --  EUI_AuraBuffReminders_Loadouts_Options.lua calls ns._BuildLoadoutChecklist
 --  first, on retail and WoW Forever, also while the manager is off. Three
 --  steps (R.SetupSteps): a card with a progress bar and one tile each (check,
---  title, what to do, "Show me" starting the tour at the step). All done, or
---  hidden with Hide, it is one line: "Setup: N of 3 done  .  Show  .  ?" where
+--  title, what to do, "Show me" starting the tour at the step), with "?"
+--  (the whole tour) and Hide at the top right. All done, or hidden with
+--  Hide, it is one line: "Setup: N of 3 done  .  Show  .  ?" where
 --  Show opens the card again and ? starts the tour. The card follows the
 --  page's rebuilds (every loadout write and the Enable switch rebuild it).
 -------------------------------------------------------------------------------
@@ -86,18 +87,30 @@ local function StartTour(step)
     if t and t[3] and ns.LoadoutSections and ns.LoadoutSections.Open then ns.LoadoutSections.Open(t[3]) end
 end
 
--- A grey text link: grey, white on hover.
-local function Link(parent, label, onClick)
+-- A grey text link: grey, white on hover. minW: a wider click target for a
+-- short label (centred in it).
+local function Link(parent, label, onClick, minW)
     local b = CreateFrame("Button", nil, parent)
     b:ClearAllPoints()
     local fs = Text(b, 12, 0.66, 0.66, 0.68, 1)
-    PP.Point(fs, "LEFT", b, "LEFT", 0, 0)
+    if minW then
+        PP.Point(fs, "CENTER", b, "CENTER", 0, 0)
+    else
+        PP.Point(fs, "LEFT", b, "LEFT", 0, 0)
+    end
     fs:SetText(label)
-    PP.Size(b, math.ceil(fs:GetStringWidth()) + 2, 20)
+    PP.Size(b, math.max(math.ceil(fs:GetStringWidth()) + 2, minW or 0), 20)
     b:SetScript("OnEnter", function() fs:SetTextColor(1, 1, 1, 1) end)
     b:SetScript("OnLeave", function() fs:SetTextColor(0.66, 0.66, 0.68, 1) end)
     b:SetScript("OnClick", onClick)
     return b, fs
+end
+
+-- "?": the tour from its start.
+local HELP_W = 22
+local function ReplayTour()
+    local tour = ns.LoadoutTour
+    if tour and tour.Start then tour.Start(true) end
 end
 
 local function SetHidden(v)
@@ -213,6 +226,8 @@ function ns._BuildLoadoutChecklist(parent, y)
             Refresh()
         end)
         PP.Point(hide, "TOPRIGHT", card, "TOPRIGHT", -16, -PAD_Y - 2)
+        local help = Link(card, "?", ReplayTour, HELP_W)
+        PP.Point(help, "RIGHT", hide, "LEFT", -8, 0)
 
         local tileW = math.floor((cardW - 32 - GAP * (total - 1)) / total)
         for i, step in ipairs(steps) do
@@ -232,11 +247,8 @@ function ns._BuildLoadoutChecklist(parent, y)
         local sep = Text(card, 12, 0.66, 0.66, 0.68, 1)
         PP.Point(sep, "LEFT", show, "RIGHT", 0, 0)
         sep:SetText(dot)
-        local help = Link(card, "?", function()
-            local tour = ns.LoadoutTour
-            if tour and tour.Start then tour.Start(true) end
-        end)
-        PP.Point(help, "LEFT", sep, "RIGHT", 0, 0)
+        local help = Link(card, "?", ReplayTour, HELP_W)
+        PP.Point(help, "LEFT", sep, "RIGHT", -(HELP_W - 8) / 2, 0)
     end
 
     return y - cardH - GAP_BELOW

@@ -723,29 +723,36 @@ do
         if gear then return EllesmereUI.Lf("Gear set %s no longer exists.", lo.gear) end
     end
 
-    -- The places that pick loadout id, by name (they fall back to Default
-    -- when it goes). Default rows themselves (the categories' defaults and
-    -- All Raids) are left out: they have no Default to fall back to.
+    -- The places that pick loadout id, by name: the ones that fall back to
+    -- Default when it goes, then the Default rows themselves (the categories'
+    -- defaults and All Raids), which have no Default and pick nothing.
     local function PlaceNames(id)
-        local out = {}
+        local out, defaults = {}, {}
         local places = EllesmereUI.CharData("places", false)
         if type(places) == "table" then
             for act, placeID in pairs(places) do
                 local isDefault = act == "raid" or (type(act) == "string" and act:sub(1, 4) == "def:")
-                if placeID == id and not isDefault then out[#out + 1] = LM.ActivityLabel(act) end
+                if placeID == id then
+                    local list = isDefault and defaults or out
+                    list[#list + 1] = LM.ActivityLabel(act)
+                end
             end
         end
         table.sort(out)
-        return out
+        table.sort(defaults)
+        return out, defaults
     end
 
     local function ConfirmDelete(lo)
-        local places = PlaceNames(lo.id)
+        local places, defaults = PlaceNames(lo.id)
         local msg = EllesmereUI.Lf("Delete loadout %s? This cannot be undone.", lo.name)
         if #places > 0 and #places <= 6 then
             msg = msg .. "\n\n" .. EllesmereUI.Lf("These places fall back to Default: %s.", table.concat(places, ", "))
         elseif #places > 6 then
             msg = msg .. "\n\n" .. EllesmereUI.Lf("%d places fall back to Default.", #places)
+        end
+        if #defaults > 0 then
+            msg = msg .. "\n\n" .. EllesmereUI.Lf("%s will pick nothing.", table.concat(defaults, ", "))
         end
         EllesmereUI:ShowConfirmPopup({
             title = "Delete Loadout", message = msg,
