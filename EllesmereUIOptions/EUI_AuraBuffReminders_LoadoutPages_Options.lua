@@ -30,6 +30,9 @@ local pageCategory = "dungeons"
 local CATEGORIES = { "dungeons", "raids", "pvp", "other" }
 -- The raids whose bosses could not be read yet: one retry per raid a session.
 local bossRetry = {}
+-- The season raids folded shut, by instance ID (missing = open), for the session.
+local raidFolded = {}
+local Rules = ns.LoadoutRules
 
 local function Refresh(force) EllesmereUI:RefreshPage(force and true or nil) end
 
@@ -335,14 +338,49 @@ function ns._BuildLoadoutCategory(parent, y)
         shade = false
     end
 
-    -- A sub-header inside a table (a raid's name over its bosses).
-    local function SubHeader(text)
+    -- A season raid's header: fold arrow, name, a "This season" tag and how
+    -- many bosses have their own pick. A click folds it (view state only).
+    local function RaidHeader(raid, n, own)
         local row = CardRow(parent, y, SUB_H, false)
-        local fs = Text(row, 13, 0.85, 0.85, 0.85, 1)
-        fs:SetPoint("LEFT", row, "LEFT", SIDE_PAD, 0)
-        fs:SetText(text)
+        local open = not raidFolded[raid.id]
+        local btn = CreateFrame("Button", nil, row)
+        btn:SetAllPoints(row)
+        local arrow = btn:CreateTexture(nil, "ARTWORK")
+        arrow:SetTexture(EllesmereUI.ICONS_PATH .. "eui-arrow.png")
+        arrow:SetSize(18, 18)
+        arrow:SetPoint("LEFT", btn, "LEFT", SIDE_PAD - 4, 0)
+        arrow:SetRotation(open and 0 or math.pi / 2)
+        local fs = Text(btn, 13, 0.85, 0.85, 0.85, 1)
+        fs:SetPoint("LEFT", arrow, "RIGHT", 4, 0)
+        fs:SetText(raid.name)
+        local tag = CreateFrame("Frame", nil, btn)
+        local tagFS = Text(tag, 10, 0.8, 0.8, 0.8, 1)
+        tagFS:SetPoint("CENTER", tag, "CENTER", 0, 0)
+        tagFS:SetText(EllesmereUI.L("This season"))
+        PP.Size(tag, math.ceil(tagFS:GetStringWidth()) + 12, 16)
+        PP.Point(tag, "LEFT", fs, "RIGHT", 8, 0)
+        EllesmereUI.MakeBorder(tag, 1, 1, 1, 0.3, PP)
+        if n > 0 then
+            local sum = Text(btn, 12, 0.5, 0.5, 0.5, 1)
+            sum:SetPoint("RIGHT", btn, "RIGHT", -SIDE_PAD, 0)
+            sum:SetJustifyH("RIGHT")
+            sum:SetText(own > 0 and EllesmereUI.Lf("%1$d bosses \194\183 %2$d with their own pick", n, own)
+                or EllesmereUI.Lf("%d bosses \194\183 all follow Default", n))
+        end
+        local function Hover(on)
+            arrow:SetVertexColor(1, 1, 1, on and 1 or 0.7)
+            fs:SetTextColor(1, 1, 1, on and 1 or 0.85)
+        end
+        Hover(false)
+        btn:SetScript("OnEnter", function() Hover(true) end)
+        btn:SetScript("OnLeave", function() Hover(false) end)
+        btn:SetScript("OnClick", function()
+            raidFolded[raid.id] = open and true or nil
+            Refresh(true)
+        end)
         y = y - SUB_H
         shade = false
+        return open
     end
 
     local function Note(text)
@@ -370,11 +408,20 @@ function ns._BuildLoadoutCategory(parent, y)
     elseif category == "raids" then
         Section("RAIDS")
         Row(EllesmereUI.L("Default") .. " " .. DIM .. "(" .. Label("raid") .. ")|r", "raid", true)
-        for _, raid in ipairs(LM.SeasonRaids()) do
-            SubHeader(raid.name)
-            local bosses = LM.RaidBosses(raid.id)
+        local raids, counts, bossesOf = LM.SeasonRaids(), {}, {}
+        for _, raid in ipairs(raids) do
+            bossesOf[raid.id] = LM.RaidBosses(raid.id)
+            counts[raid.id] = #bossesOf[raid.id]
+        end
+        for _, raid in ipairs(Rules.MainRaidFirst(raids, counts)) do
+            local bosses = bossesOf[raid.id]
+            local own = 0
+            for _, b in ipairs(bosses) do
+                if LM.Saved.Place(LM.BossAct(raid.id, b.encounterID)) then own = own + 1 end
+            end
+            local open = RaidHeader(raid, #bosses, own)
             if #bosses == 0 then
-                Note(EllesmereUI.L("The bosses have not loaded yet."))
+                if open then Note(EllesmereUI.L("The bosses have not loaded yet.")) end
                 if not bossRetry[raid.id] then
                     bossRetry[raid.id] = true
                     C_Timer.After(1, function()
@@ -382,7 +429,9 @@ function ns._BuildLoadoutCategory(parent, y)
                     end)
                 end
             end
-            for _, b in ipairs(bosses) do Row(b.name, LM.BossAct(raid.id, b.encounterID), false, true) end
+            if open then
+                for _, b in ipairs(bosses) do Row(b.name, LM.BossAct(raid.id, b.encounterID), false, true) end
+            end
         end
         Section("OTHER RAIDS")
         Row(Label("raidold"), "raidold")
