@@ -2812,6 +2812,10 @@ UpdateRequestEvents = function()
     -- Gear Follows Talents: the spec, the talent catalog and the commit
     -- cast's end, while it can act (GearFollowLive).
     local follow = Runes.FollowLive()
+    -- The watch turning on (a saved loadout edited or migrated, a toggle):
+    -- the loadout active now is the baseline, not a change to follow.
+    if follow and not Runes.followOn then NoteActiveLoadout() end
+    Runes.followOn = follow
     SetEventState("PLAYER_SPECIALIZATION_CHANGED", specWatch or follow or Switch.pending, true)
     -- Catalogs: a request on that channel, or the open page.
     SetEventState("EQUIPMENT_SETS_CHANGED", gear or pageShown)
@@ -3469,6 +3473,9 @@ function API._MigrateSaved(tries)
         function(configID) return ConfigName(configID) end,
         function(configID) return ConfigSpec(configID) or nil end,
         gear)
+    -- The follow watch depends on the saved loadouts just made (this can run
+    -- late, from a retry): register what it needs now.
+    UpdateRequestEvents()
 end
 
 -- At login, once the roster can be read: both Auto-Swap channels off (the old
