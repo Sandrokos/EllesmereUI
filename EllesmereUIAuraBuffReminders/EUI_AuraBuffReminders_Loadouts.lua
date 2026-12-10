@@ -2948,6 +2948,15 @@ SlashCmdList.EUILOADOUTMANAGER = function(msg)
     if not IS_FOREVER and command == "preview help" then
         return Print(EllesmereUI.L("Previews: /elm preview raid, /elm preview swap"))
     end
+    -- /elm tour: the page, then its guided tour (the options' ns.LoadoutTour,
+    -- on this namespace once the options load; it starts once the page is up).
+    if command == "tour" then
+        C_Timer.After(0, function()
+            OpenSettingsPage()
+            if ns.LoadoutTour and not InCombatLockdown() then ns.LoadoutTour.Start(true) end
+        end)
+        return
+    end
     C_Timer.After(0, OpenSettingsPage)
 end
 

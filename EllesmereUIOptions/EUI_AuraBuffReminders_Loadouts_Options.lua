@@ -37,7 +37,8 @@ local Sections = { open = { general = false, loadouts = true, activities = false
 ns.LoadoutSections = Sections
 -- The frames the tour points at, filled by each build of the page: enable
 -- (the GENERAL switch), add, gearColumn, switch, menu, filter, table
--- (retail), addRow, cards (WoW Forever).
+-- (retail), addRow, cards (WoW Forever), and "section:<key>" for each
+-- section card's header.
 local tourAnchors = {}
 ns.LoadoutTourAnchors = tourAnchors
 
@@ -1029,8 +1030,14 @@ local REFUSALS = {
 local ENABLE_TIP = "Swaps gear and talents as you change content."
 
 function Sections.Open(key)
+    if Sections.open[key] == nil or Sections.open[key] then return end
     Sections.open[key] = true
-    if EllesmereUI:GetActiveModule() == ADDON_NAME and EllesmereUI:GetActivePage() == PAGE_NAME then Refresh(true) end
+    if EllesmereUI:GetActiveModule() == ADDON_NAME and EllesmereUI:GetActivePage() == PAGE_NAME then
+        Refresh(true)
+    else
+        -- The kept page would come back with it folded.
+        EllesmereUI:InvalidatePageCache()
+    end
 end
 
 local function TourRunning()
@@ -1181,6 +1188,8 @@ local function SectionCard(parent, y, W, key, name, desc, body, headerDD)
         enabled = true, expanded = Sections.open, descW = 440, noSearch = true,
         glyph = Noop, headerDD = headerDD })
     MarkSection(tile._hdr, name)
+    -- The tour's fallback when a step's control is not on the page.
+    tourAnchors["section:" .. key] = tile._hdr
     parent._currentSection = nil
     local _, title = tile._descFS:GetPoint(1)
     if title and title.ClearAllPoints then

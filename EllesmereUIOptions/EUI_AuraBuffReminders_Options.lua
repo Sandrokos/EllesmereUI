@@ -3836,6 +3836,11 @@ initFrame:SetScript("OnEvent", function(self)
             elseif pageName == PAGE_TALENTS then
                 return BuildTalentRemindersPage(pageName, parent, yOffset)
             elseif pageName == PAGE_LOADOUTS then
+                -- The guided tour, a frame after the build: its first-time
+                -- start, or the running tour on the fresh controls.
+                if ns.LoadoutTour and not EllesmereUI._prebuilding then
+                    C_Timer.After(0, ns.LoadoutTour.MaybeStart)
+                end
                 return ns._BuildLoadoutPage(pageName, parent, yOffset)
             end
         end,
@@ -3846,6 +3851,10 @@ initFrame:SetScript("OnEvent", function(self)
             return nil
         end,
         onPageCacheRestore = function(pageName)
+            -- The kept Loadout Manager page: the guided tour as after a build.
+            if pageName == PAGE_LOADOUTS and ns.LoadoutTour then
+                C_Timer.After(0, ns.LoadoutTour.MaybeStart)
+            end
             -- The reminder list changed under the kept Talent Reminders tab:
             -- build it again, a frame later (the Unit Frames tabs' rule).
             if pageName == PAGE_TALENTS and TRShare.listStale then
@@ -3891,9 +3900,11 @@ initFrame:SetScript("OnEvent", function(self)
             if ns.Loadouts then ns.Loadouts.ResetAll() end
             if _G._EABR_RequestRefresh then _G._EABR_RequestRefresh() end
         end,
-        -- Tears down the Ready Check Mana Warning preview on module switch.
+        -- Tears down the Ready Check Mana Warning preview on module switch;
+        -- the Loadout Manager's guided tour ends unseen.
         onModuleLeave = function()
             if _G._EABR_RCWarnHidePreview then _G._EABR_RCWarnHidePreview() end
+            if ns.LoadoutTour then ns.LoadoutTour.Stop(false, true) end
         end,
     })
 
