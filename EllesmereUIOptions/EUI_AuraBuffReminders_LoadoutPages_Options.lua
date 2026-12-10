@@ -96,8 +96,7 @@ local function LoadoutIcon(lo, c)
 end
 
 -------------------------------------------------------------------------------
---  One place's row: its name (an "own pick" tag while it picks a loadout of
---  its own), and one picker at the right. opts:
+--  One place's row: its name, and one picker at the right. opts:
 --    isDefault  a category's Default row (green bar; its first choice is None)
 --    indent     indented under a sub-header (a raid's bosses)
 --    shade      the alternating row shade
@@ -122,24 +121,14 @@ function ns._LoadoutPlaceRow(parent, y, act, label, opts)
         PP.Point(bar, "BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
     end
 
-    -- The name, cut short of the tag and the picker.
+    -- The name, cut short of the picker.
     local x = SIDE_PAD + (opts.indent and INDENT or 0)
     local nameFS = Text(row, opts.indent and 13 or 14, 1, 1, 1, 1)
     if isDefault then nameFS:SetTextColor(eg.r, eg.g, eg.b, 1) end
     nameFS:SetPoint("LEFT", row, "LEFT", x, 0)
     nameFS:SetText(label)
-    local maxW = row:GetWidth() - x - SIDE_PAD - PICK_W - 90
+    local maxW = row:GetWidth() - x - SIDE_PAD - PICK_W - 16
     if maxW > 0 and nameFS:GetStringWidth() > maxW then nameFS:SetWidth(maxW) end
-
-    -- The "own pick" tag, after the name.
-    local tag = CreateFrame("Frame", nil, row)
-    local tagFS = Text(tag, 10, 0.8, 0.8, 0.8, 1)
-    tagFS:SetPoint("CENTER", tag, "CENTER", 0, 0)
-    tagFS:SetText(EllesmereUI.L("own pick"))
-    PP.Size(tag, math.ceil(tagFS:GetStringWidth()) + 12, 16)
-    PP.Point(tag, "LEFT", nameFS, "RIGHT", 8, 0)
-    EllesmereUI.MakeBorder(tag, 1, 1, 1, 0.3, PP)
-    tag:Hide()
 
     -- The picker's choices.
     local values, order, icons = { _noLoc = true }, {}, {}
@@ -205,7 +194,6 @@ function ns._LoadoutPlaceRow(parent, y, act, label, opts)
     -- grey "Default: <loadout>" (or None). Read again on every repaint.
     local function Paint()
         local own = SL.Get(SL.Place(act))
-        tag:SetShown(own ~= nil and not isDefault)
         local icon = own and LoadoutIcon(own, Choices())
         ddIcon:SetShown(icon ~= nil)
         if icon then ddIcon:SetTexture(icon) end
@@ -330,7 +318,7 @@ function ns._BuildLoadoutCategory(parent, y)
         local head = CardRow(parent, y, HEAD_H, false)
         local placeFS = Text(head, 11, 0.5, 0.5, 0.5, 1)
         placeFS:SetPoint("LEFT", head, "LEFT", SIDE_PAD, 0)
-        placeFS:SetText(EllesmereUI.L("Place"))
+        placeFS:SetText(EllesmereUI.L("Activity"))
         local pickFS = Text(head, 11, 0.5, 0.5, 0.5, 1)
         pickFS:SetPoint("LEFT", head, "RIGHT", -(SIDE_PAD + PICK_W), 0)
         pickFS:SetText(EllesmereUI.L("Loadout"))
@@ -338,7 +326,7 @@ function ns._BuildLoadoutCategory(parent, y)
         shade = false
     end
 
-    -- A season raid's header: fold arrow, name, a "This season" tag and how
+    -- A season raid's header: fold arrow, name and how
     -- many bosses have their own pick. A click folds it (view state only).
     local function RaidHeader(raid, n, own)
         local row = CardRow(parent, y, SUB_H, false)
@@ -353,13 +341,6 @@ function ns._BuildLoadoutCategory(parent, y)
         local fs = Text(btn, 13, 0.85, 0.85, 0.85, 1)
         fs:SetPoint("LEFT", arrow, "RIGHT", 4, 0)
         fs:SetText(raid.name)
-        local tag = CreateFrame("Frame", nil, btn)
-        local tagFS = Text(tag, 10, 0.8, 0.8, 0.8, 1)
-        tagFS:SetPoint("CENTER", tag, "CENTER", 0, 0)
-        tagFS:SetText(EllesmereUI.L("This season"))
-        PP.Size(tag, math.ceil(tagFS:GetStringWidth()) + 12, 16)
-        PP.Point(tag, "LEFT", fs, "RIGHT", 8, 0)
-        EllesmereUI.MakeBorder(tag, 1, 1, 1, 0.3, PP)
         if n > 0 then
             local sum = Text(btn, 12, 0.5, 0.5, 0.5, 1)
             sum:SetPoint("RIGHT", btn, "RIGHT", -SIDE_PAD, 0)

@@ -1558,7 +1558,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
         y = SectionCard(parent, y, W, "loadouts", "LOADOUTS",
             EllesmereUI.L("Your saved talents, runes and gear sets."), LoadoutsBody, LoadoutsHeader)
         y = SectionCard(parent, y, W, "activities", "ACTIVITIES",
-            EllesmereUI.L("The loadout each dungeon, raid and PvP place uses."), ActivitiesBody)
+            EllesmereUI.L("The loadout each dungeon, raid and PvP activity uses."), ActivitiesBody)
     end
 
     _, h = W:Spacer(parent, y, 20); y = y - h
