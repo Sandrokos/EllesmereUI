@@ -28,9 +28,10 @@ local SL = LM.Saved
 local PP = EllesmereUI.PanelPP
 local DIM = EllesmereUI.COLOR_CODES.DIM
 
-local POPUP_W, LABEL_X, CTRL_X, SIDE = 560, 24, 124, 24
+local POPUP_W, LABEL_X, CTRL_X, SIDE = 640, 28, 144, 28
 local CTRL_W = POPUP_W - CTRL_X - SIDE
-local ROW_GAP, BTN_W, BTN_H = 14, 125, 27
+local ROW_GAP, BTN_W, BTN_H = 18, 140, 30
+local CTRL_H = 34
 local CHIP, CHIP_GAP, CHIP_MAX = 20, 4, 8
 local NONE, NEW = "__none__", "__new__"
 
@@ -210,15 +211,15 @@ local function PaintRunesNow()
 end
 
 local function Layout()
-    local y = -60
+    local y = -66
     local function Place(row, h)
         row:ClearAllPoints()
         PP.Point(row, "TOPLEFT", d.popup, "TOPLEFT", 0, y)
         row:Show()
         y = y - h - ROW_GAP
     end
-    Place(d.nameRow, 30)
-    Place(d.talentRow, 30)
+    Place(d.nameRow, CTRL_H)
+    Place(d.talentRow, CTRL_H)
     if FolioUnlocked() then
         -- "Keep saved runes" only in Edit; the radios sit left to right.
         local x = 0
@@ -232,11 +233,11 @@ local function Layout()
                 x = x + r.btn:GetWidth() + 18
             end
         end
-        Place(d.runesRow, 60)
+        Place(d.runesRow, CTRL_H + 34)
     else
         d.runesRow:Hide()
     end
-    Place(d.gearRow, 46)
+    Place(d.gearRow, CTRL_H + 18)
     d.errorFS:ClearAllPoints()
     d.errorFS:SetPoint("TOPLEFT", d.popup, "TOPLEFT", CTRL_X, y + 4)
     y = y - 16
@@ -308,8 +309,8 @@ end
 --  Build (once)
 -------------------------------------------------------------------------------
 local function Label(row, text)
-    local fs = Font(row, 12, 1, 1, 1, 0.53)
-    fs:SetPoint("LEFT", row, "TOPLEFT", LABEL_X, -15)
+    local fs = Font(row, 13, 1, 1, 1, 0.53)
+    fs:SetPoint("LEFT", row, "TOPLEFT", LABEL_X, -CTRL_H / 2)
     fs:SetText(EllesmereUI.L(text))
 end
 
@@ -332,14 +333,14 @@ local function Build()
     EllesmereUI._popupFrames[#EllesmereUI._popupFrames + 1] = { popup = d.popup, dimmer = d.dimmer }
     local popup = d.popup
 
-    d.title = Font(popup, 16, 1, 1, 1, 1)
-    d.title:SetPoint("TOPLEFT", popup, "TOPLEFT", SIDE, -22)
+    d.title = Font(popup, 18, 1, 1, 1, 1)
+    d.title:SetPoint("TOPLEFT", popup, "TOPLEFT", SIDE, -24)
 
     -- Name.
-    d.nameRow = Row(30)
+    d.nameRow = Row(CTRL_H)
     Label(d.nameRow, "Name")
     local box = CreateFrame("Frame", nil, d.nameRow)
-    PP.Size(box, CTRL_W, 30)
+    PP.Size(box, CTRL_W, CTRL_H)
     PP.Point(box, "TOPLEFT", d.nameRow, "TOPLEFT", CTRL_X, 0)
     local boxBg = box:CreateTexture(nil, "BACKGROUND")
     boxBg:SetAllPoints()
@@ -348,12 +349,12 @@ local function Build()
     local eb = CreateFrame("EditBox", nil, box)
     eb:SetPoint("TOPLEFT", 12, -1)
     eb:SetPoint("BOTTOMRIGHT", -12, 1)
-    eb:SetFont(EllesmereUI.EXPRESSWAY, 13, "")
+    eb:SetFont(EllesmereUI.EXPRESSWAY, 14, "")
     eb:SetTextColor(1, 1, 1, 0.9)
     eb:SetAutoFocus(false)
     eb:SetMaxLetters(40)
     d.placeholder = eb:CreateFontString(nil, "ARTWORK")
-    d.placeholder:SetFont(EllesmereUI.EXPRESSWAY, 13, "")
+    d.placeholder:SetFont(EllesmereUI.EXPRESSWAY, 14, "")
     d.placeholder:SetTextColor(1, 1, 1, 0.3)
     d.placeholder:SetPoint("LEFT", eb, "LEFT", 0, 0)
     eb:SetScript("OnTextChanged", function() PaintPlaceholder() end)
@@ -363,7 +364,7 @@ local function Build()
 
     local level = popup:GetFrameLevel() + 4
     -- Talents.
-    d.talentRow = Row(30)
+    d.talentRow = Row(CTRL_H)
     Label(d.talentRow, "Talents")
     d.talentValues._menuOpts = { parent = popup, icon = function(key)
         local icon = d.talentIcons[key]
@@ -375,15 +376,15 @@ local function Build()
             state.talent = v
             PaintPlaceholder()
         end)
-    PP.Size(d.talentDD, CTRL_W, 30)
+    PP.Size(d.talentDD, CTRL_W, CTRL_H)
     PP.Point(d.talentDD, "TOPLEFT", d.talentRow, "TOPLEFT", CTRL_X, 0)
     d.talentDD._ttText = "The saved talent loadout this loadout loads. It sets the loadout's spec."
 
     -- Runes: the runes on now, then the radios.
-    d.runesRow = Row(60)
+    d.runesRow = Row(CTRL_H + 34)
     Label(d.runesRow, "Runes")
     local strip = CreateFrame("Frame", nil, d.runesRow)
-    PP.Size(strip, CTRL_W, 30)
+    PP.Size(strip, CTRL_W, CTRL_H)
     PP.Point(strip, "TOPLEFT", d.runesRow, "TOPLEFT", CTRL_X, 0)
     local stripBg = strip:CreateTexture(nil, "BACKGROUND")
     stripBg:SetAllPoints()
@@ -402,13 +403,13 @@ local function Build()
         chip:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
         d.chips[i] = chip
     end
-    d.runesNowFS = Font(strip, 11, 1, 1, 1, 0.45)
+    d.runesNowFS = Font(strip, 12, 1, 1, 1, 0.45)
     local function Radio(key, text)
         local btn = CreateFrame("Button", nil, d.runesRow)
         btn:SetFrameLevel(level)
         local cb, _, _, apply = EllesmereUI.BuildCheckboxControl(btn, level + 1)
         cb:SetPoint("LEFT", btn, "LEFT", 0, 0)
-        local fs = Font(btn, 12, 1, 1, 1, 0.85)
+        local fs = Font(btn, 13, 1, 1, 1, 0.85)
         fs:SetPoint("LEFT", cb, "RIGHT", 6, 0)
         fs:SetText(EllesmereUI.L(text))
         btn:SetSize(18 + 6 + math.ceil(fs:GetStringWidth() or 100) + 2, 20)
@@ -425,7 +426,7 @@ local function Build()
     Radio("none", "No runes")
 
     -- Gear Set.
-    d.gearRow = Row(46)
+    d.gearRow = Row(CTRL_H + 18)
     Label(d.gearRow, "Gear Set")
     d.gearValues._menuOpts = { parent = popup, icon = function(key)
         local icon = d.gearIcons[key]
@@ -438,10 +439,10 @@ local function Build()
             d.gearHint:SetShown(v == NEW)
             PaintPlaceholder()
         end)
-    PP.Size(d.gearDD, CTRL_W, 30)
+    PP.Size(d.gearDD, CTRL_W, CTRL_H)
     PP.Point(d.gearDD, "TOPLEFT", d.gearRow, "TOPLEFT", CTRL_X, 0)
     d.gearDD._ttText = "The Equipment Manager set this loadout wears."
-    d.gearHint = Font(d.gearRow, 11, 1, 1, 1, 0.45)
+    d.gearHint = Font(d.gearRow, 12, 1, 1, 1, 0.45)
     d.gearHint:SetPoint("TOPLEFT", d.gearDD, "BOTTOMLEFT", 2, -5)
     d.gearHint:SetText(EllesmereUI.L("The set is named after the loadout."))
 
@@ -492,5 +493,15 @@ function ns.ShowLoadoutDialog(id, onSaved)
     PaintRunesNow()
     PaintRadios()
     Layout()
+    -- The grey covers the EllesmereUI window only, not the whole screen; the
+    -- dialog centres on it. Without the window (never expected) the shell's
+    -- full-screen anchors stay.
+    local main = EllesmereUI._mainFrame
+    if main and main:IsShown() then
+        d.dimmer:ClearAllPoints()
+        d.dimmer:SetAllPoints(main)
+        d.popup:ClearAllPoints()
+        d.popup:SetPoint("CENTER", main, "CENTER", 0, 0)
+    end
     d.dimmer:Show()
 end
