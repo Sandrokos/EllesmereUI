@@ -569,10 +569,9 @@ ns.ActivityKeys = ActivityKeys
 --  then one icon per saved rune in the Folio's row order (name in the
 --  tooltip; a red border, with what is on now, when the rune on now differs).
 --  Repainted in place. Placed fromRight px left of the row's right edge.
---  Kept for the LOADOUTS list's rows (it reads the old talentRunes store
---  through LM.GetTalentRunes until that list moves it to saved loadouts).
+--  lo is a saved loadout (LM.Saved): its runes are read again on each paint.
 -------------------------------------------------------------------------------
-local FOLIO_ICON, CHIP_ICON, CHIP_GAP, CHIP_MAX = 24, 20, 4, 8 -- the Folio holds 7 runes now: room for 8
+local FOLIO_ICON, CHIP_ICON, CHIP_GAP, CHIP_MAX = 24, 18, 3, 8 -- the Folio holds 7 runes now: room for 8
 local RUNES_W = FOLIO_ICON + 10 + CHIP_MAX * (CHIP_ICON + CHIP_GAP)
 local function BuildRunesCell(row, lo, fromRight)
     local fontPath = EllesmereUI.GetFontPath("auraBuff") or EllesmereUI.EXPRESSWAY
@@ -616,11 +615,12 @@ local function BuildRunesCell(row, lo, fromRight)
     end
     local function Paint()
         local unlocked = LM.FolioUnlocked()
-        local list = unlocked and LM.GetTalentRunes(lo.configID) or {}
+        local saved = lo.id ~= nil and LM.Saved.Get(lo.id) or lo
+        local list = unlocked and ns.Folio.Describe(saved.runes) or {}
         folio.icon:SetDesaturated(not unlocked)
         folio.icon:SetAlpha(unlocked and 1 or 0.4)
         folio.tip = EllesmereUI.L("Omnium Folio") .. "\n"
-            .. Grey(unlocked and EllesmereUI.L("Runes saved with this talent loadout.")
+            .. Grey(unlocked and EllesmereUI.L("Runes saved with this loadout.")
                              or EllesmereUI.L("Omnium Folio not unlocked"))
         emptyFS:SetText((unlocked and #list == 0) and EllesmereUI.L("No runes saved") or "")
         -- More runes than the cell holds: the last chip names the rest.
@@ -652,6 +652,363 @@ local function BuildRunesCell(row, lo, fromRight)
     return cell
 end
 ns.BuildRunesCell, ns.RunesCellWidth = BuildRunesCell, RUNES_W
+
+-------------------------------------------------------------------------------
+--  LOADOUTS (retail, owner 2026-12-09): the saved loadouts (LM.Saved),
+--  grouped by spec under a header row each (icon, name, count), your spec
+--  first and gear-only loadouts last under "Any spec". A row: the name
+--  ("(active)" while its talents are loaded), its talents, runes and gear
+--  set, Switch, and a "..." menu (Edit, Update from what I have on, Rename,
+--  Delete). Talents or a set that no longer exist read red "(missing)" and
+--  grey the Switch. "+ Add Loadout" sits in the section header
+--  (LoadoutsHeader) and opens the loadout dialog (ns.ShowLoadoutDialog).
+--  Every saved-loadout write builds the page again (LM._Edited, below).
+-------------------------------------------------------------------------------
+local LoadoutsHeader -- the LOADOUTS header's "+ Add Loadout" (a headerDD)
+do
+    local ROW_H, SPEC_H, HEAD_H, SIDE_PAD, INDENT, COL_GAP = 40, 30, 24, 20, 20, 14
+    local MENU_W, SWITCH_W, GEAR_W, TALENT_W = 26, 70, 150, 160
+    -- Column lefts, in px left of the row's right edge.
+    local GEAR_X = SIDE_PAD + MENU_W + 8 + SWITCH_W + COL_GAP + GEAR_W
+    local RUNES_X = GEAR_X + COL_GAP + RUNES_W
+    local TALENT_X = RUNES_X + COL_GAP + TALENT_W
+    local ANY = "any"
+
+    -- A saved-loadout write (the dialog, the menu, the talent screen's Save
+    -- and Update) builds the page again once, next frame; off the page, its
+    -- cached copy goes stale and is built again on the next visit.
+    local engineEdited = LM._Edited
+    local queued
+    LM._Edited = function(...)
+        if engineEdited then engineEdited(...) end
+        if queued then return end
+        queued = true
+        C_Timer.After(0, function()
+            queued = nil
+            if EllesmereUI:GetActiveModule() == ADDON_NAME and EllesmereUI:GetActivePage() == PAGE_NAME then
+                Refresh(true)
+            else
+                EllesmereUI:InvalidatePageCache()
+            end
+        end)
+    end
+
+    -- Talent loadout names, read again once per frame (a rename in the game
+    -- shows at the next repaint).
+    local names, namesAt = {}, nil
+    local function TalentName(lo)
+        if not lo.configID then return nil end
+        local now = GetTime()
+        if namesAt ~= now then
+            namesAt = now
+            wipe(names)
+            for _, spec in ipairs(LM.GetSpecList()) do
+                for _, t in ipairs(LM.ListTalentLoadoutsForSpec(spec.id)) do names[t.configID] = t.name end
+            end
+        end
+        return names[lo.configID] or lo.talentName or tostring(lo.configID)
+    end
+
+    -- What a loadout is missing: its talents, its gear set (each true or false).
+    local function Missing(lo)
+        return (lo.configID and LM.SavedTalentMissing(lo.configID)) and true or false,
+            (lo.gear and LM.SavedGearMissing(lo.gear)) and true or false
+    end
+
+    local function MissingTip(lo)
+        local talents, gear = Missing(lo)
+        if talents and gear then return EllesmereUI.L("Its talent loadout and gear set no longer exist.") end
+        if talents then return EllesmereUI.Lf("Talent loadout %s no longer exists.", TalentName(lo)) end
+        if gear then return EllesmereUI.Lf("Gear set %s no longer exists.", lo.gear) end
+    end
+
+    -- The places that pick loadout id, by name (they fall back to Default
+    -- when it goes).
+    local function PlaceNames(id)
+        local out = {}
+        local places = EllesmereUI.CharData("places", false)
+        if type(places) == "table" then
+            for act, placeID in pairs(places) do
+                if placeID == id then out[#out + 1] = LM.ActivityLabel(act) end
+            end
+        end
+        table.sort(out)
+        return out
+    end
+
+    local function ConfirmDelete(lo)
+        local places = PlaceNames(lo.id)
+        local msg = EllesmereUI.Lf("Delete loadout %s? This cannot be undone.", lo.name)
+        if #places > 0 and #places <= 6 then
+            msg = msg .. "\n\n" .. EllesmereUI.Lf("These places fall back to Default: %s.", table.concat(places, ", "))
+        elseif #places > 6 then
+            msg = msg .. "\n\n" .. EllesmereUI.Lf("%d places fall back to Default.", #places)
+        end
+        EllesmereUI:ShowConfirmPopup({
+            title = "Delete Loadout", message = msg,
+            confirmText = "Delete", cancelText = "Cancel",
+            onConfirm = function() LM.Saved.Delete(lo.id) end,
+        })
+    end
+
+    local function Rename(lo)
+        EllesmereUI:ShowInputPopup({
+            title = "Rename Loadout",
+            placeholder = lo.name,
+            initialText = lo.name,
+            confirmText = "Rename",
+            cancelText = "Cancel",
+            onConfirm = function(text) LM.Saved.Rename(lo.id, text) end,
+        })
+    end
+
+    local function OpenMenu(anchor, lo)
+        EllesmereUI.ShowPickMenu(anchor, {
+            title = lo.name,
+            fontPath = EllesmereUI.EXPRESSWAY,
+            items = {
+                { key = "edit", label = EllesmereUI.L("Edit") },
+                { key = "update", label = EllesmereUI.L("Update from what I have on"), disabled = InCombatLockdown() },
+                { key = "rename", label = EllesmereUI.L("Rename") },
+                { key = "delete", label = EllesmereUI.L("Delete") },
+            },
+            onPick = function(key)
+                local now = LM.Saved.Get(lo.id)
+                if not now then return end
+                if key == "edit" then
+                    if ns.ShowLoadoutDialog then ns.ShowLoadoutDialog(now.id) end
+                elseif key == "update" then
+                    if LM.UpdateLoadout then LM.UpdateLoadout(now.id) end
+                elseif key == "rename" then
+                    Rename(now)
+                elseif key == "delete" then
+                    ConfirmDelete(now)
+                end
+            end,
+        })
+    end
+
+    local function Switch(lo)
+        local step = LM.SwitchToLoadout(lo.id)
+        if step == "spec" then
+            LM.Say(EllesmereUI.Lf("Changing specialization, then loading %s.", lo.name), "info")
+        elseif step == "combat" then
+            LM.Say(EllesmereUI.L("Cannot switch in combat."), "warning")
+        elseif step == "failed" then
+            LM.Say(EllesmereUI.L("Could not switch to that loadout."), "warning")
+        end
+        Refresh()
+    end
+
+    local function Text(row, size, x, w, r, g, b, a)
+        local fs = row:CreateFontString(nil, "OVERLAY")
+        fs:SetFont(EllesmereUI.GetFontPath("auraBuff") or EllesmereUI.EXPRESSWAY, size,
+            EllesmereUI.GetFontOutlineFlag("auraBuff"))
+        fs:SetTextColor(r, g, b, a)
+        fs:SetJustifyH("LEFT")
+        fs:SetWordWrap(false)
+        fs:SetMaxLines(1)
+        fs:SetPoint("LEFT", row, "RIGHT", -x, 0)
+        if w then fs:SetWidth(w) end
+        return fs
+    end
+
+    -- The header button: "+ Add Loadout", left of the fold arrow.
+    LoadoutsHeader = function(hdr)
+        local btn = EllesmereUI.BuildInlineButton(hdr, "+ Add Loadout", function()
+            if ns.ShowLoadoutDialog then ns.ShowLoadoutDialog(nil) end
+        end, { width = 120, height = 26, chain = false,
+               tip = "A new loadout: talents, runes and a gear set." })
+        if not btn then return end
+        btn:ClearAllPoints()
+        PP.Point(btn, "RIGHT", hdr, "RIGHT", -44, 0)
+        tourAnchors.add = btn
+        return btn
+    end
+
+    -- One loadout's row.
+    local function Row(parent, lo, y, shade, gearIcons, first)
+        local id = lo.id
+        local row = CardRow(parent, y, ROW_H, shade)
+        local menuBtn
+        menuBtn = EllesmereUI.BuildInlineButton(row, "...", function() OpenMenu(menuBtn, LM.Saved.Get(id) or lo) end,
+            { width = MENU_W, tip = "Edit, Update from what I have on, Rename or Delete." })
+        local switchBtn = EllesmereUI.BuildInlineButton(row, "Switch", function()
+            local now = LM.Saved.Get(id)
+            if now then Switch(now) end
+        end, { width = SWITCH_W,
+               tip = "Load this loadout's talents, runes and gear (changes specialization first if needed).",
+               disabled = function()
+                   local now = LM.Saved.Get(id)
+                   if not now then return true end
+                   local talents, gear = Missing(now)
+                   return talents or gear or LM.LoadoutActive(id) or InCombatLockdown()
+                       or (not now.configID and not now.gear)
+               end,
+               disabledTooltip = function()
+                   local now = LM.Saved.Get(id)
+                   if not now then return nil end
+                   local missing = MissingTip(now)
+                   if missing then return missing end
+                   if LM.LoadoutActive(id) then return "Already active." end
+                   if InCombatLockdown() then return "Cannot switch in combat." end
+                   return "It has no talents or gear set."
+               end,
+               rawTooltip = true })
+
+        local nameFS = Text(row, 14, 0, nil, 1, 1, 1, 1)
+        nameFS:ClearAllPoints()
+        nameFS:SetPoint("LEFT", row, "LEFT", SIDE_PAD + INDENT, 0)
+        nameFS:SetPoint("RIGHT", row, "RIGHT", -(TALENT_X + 10), 0)
+        local talentFS = Text(row, 13, TALENT_X, TALENT_W, 0.85, 0.85, 0.85, 1)
+        BuildRunesCell(row, lo, RUNES_X)
+
+        local gearCell = CreateFrame("Frame", nil, row)
+        gearCell:SetSize(GEAR_W, ROW_H)
+        gearCell:SetPoint("LEFT", row, "RIGHT", -GEAR_X, 0)
+        local gearIcon = gearCell:CreateTexture(nil, "ARTWORK")
+        gearIcon:SetSize(20, 20)
+        gearIcon:SetPoint("LEFT", gearCell, "LEFT", 0, 0)
+        gearIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        local gearFS = Text(gearCell, 13, 0, GEAR_W - 26, 0.85, 0.85, 0.85, 1)
+
+        -- Read again on every repaint: a load, a set made or deleted, or
+        -- a talent loadout renamed in the game changes what the row says.
+        local function Paint()
+            local now = LM.Saved.Get(id)
+            if not now then return end
+            local talentsGone, gearGone = Missing(now)
+            nameFS:SetText(tostring(now.name)
+                .. (LM.LoadoutActive(id) and ("  " .. Grey("(" .. EllesmereUI.L("active") .. ")")) or ""))
+            local missingTag = " (" .. EllesmereUI.L("missing") .. ")"
+            if not now.configID then
+                talentFS:SetText(Grey(EllesmereUI.L("None")))
+            elseif talentsGone then
+                talentFS:SetText(Red(TalentName(now) .. missingTag))
+            else
+                talentFS:SetText(TalentName(now))
+            end
+            -- The set's icon, then its name (no icon: the name at the cell's left).
+            local showIcon = now.gear ~= nil and not gearGone
+            gearIcon:SetShown(showIcon)
+            gearFS:ClearAllPoints()
+            if showIcon then
+                gearIcon:SetTexture(gearIcons[now.gear] or 134400)
+                gearFS:SetPoint("LEFT", gearIcon, "RIGHT", 6, 0)
+            else
+                gearFS:SetPoint("LEFT", gearCell, "LEFT", 0, 0)
+            end
+            if not now.gear then
+                gearFS:SetText(Grey(EllesmereUI.L("None")))
+            else
+                gearFS:SetText(gearGone and Red(now.gear .. missingTag) or now.gear)
+            end
+        end
+        Paint()
+        EllesmereUI.RegisterWidgetRefresh(Paint)
+
+        -- A cut name or talents show whole on hover.
+        row:SetScript("OnEnter", function()
+            if nameFS:IsTruncated() or talentFS:IsTruncated() or gearFS:IsTruncated() then
+                EllesmereUI.ShowWidgetTooltip(row, nameFS:GetText() .. "\n" .. talentFS:GetText() .. "\n" .. gearFS:GetText())
+            end
+        end)
+        row:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
+
+        if first then
+            tourAnchors.gearColumn = gearCell
+            tourAnchors.switch = switchBtn
+            tourAnchors.menu = menuBtn
+        end
+    end
+
+    -- A spec's header row: its icon, name and how many loadouts it has.
+    local function SpecHeader(parent, key, count, y)
+        local row = CardRow(parent, y, SPEC_H, false)
+        local x = SIDE_PAD
+        if key ~= ANY and GetSpecializationInfoByID then
+            local icon = select(4, GetSpecializationInfoByID(key))
+            if icon then
+                local tex = row:CreateTexture(nil, "ARTWORK")
+                tex:SetSize(18, 18)
+                tex:SetPoint("LEFT", row, "LEFT", x, 0)
+                tex:SetTexture(icon)
+                tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                x = x + 26
+            end
+        end
+        local name = key == ANY and EllesmereUI.L("Any spec") or tostring(LM.SpecName(key) or key)
+        local fs = Text(row, 13, 0, nil, 1, 1, 1, 0.95)
+        fs:ClearAllPoints()
+        fs:SetPoint("LEFT", row, "LEFT", x, 0)
+        fs:SetText(name .. "  " .. Grey(count == 1 and EllesmereUI.L("1 loadout") or EllesmereUI.Lf("%d loadouts", count)))
+    end
+
+    -- The LOADOUTS section's body.
+    function ns._BuildLoadoutList(parent, y)
+        if FOREVER or EllesmereUI._prebuilding then return y end
+        local list = LM.Saved.List() or {}
+        if #list == 0 then
+            local row = CardRow(parent, y, ROW_H, false)
+            local fs = Text(row, 13, 0, nil, 0.5, 0.5, 0.5, 1)
+            fs:ClearAllPoints()
+            fs:SetPoint("CENTER")
+            fs:SetText(EllesmereUI.L("No loadouts yet. Add one, or use Save Loadout on the talent screen."))
+            return y - ROW_H
+        end
+
+        -- The column captions.
+        local head = CardRow(parent, y, HEAD_H, false)
+        local function Caption(text, x)
+            local fs = Text(head, 11, x, nil, 0.5, 0.5, 0.5, 1)
+            fs:SetText(EllesmereUI.L(text))
+            return fs
+        end
+        local loadoutCap = Caption("Loadout", 0)
+        loadoutCap:ClearAllPoints()
+        loadoutCap:SetPoint("LEFT", head, "LEFT", SIDE_PAD + INDENT, 0)
+        Caption("Talents", TALENT_X)
+        Caption("Runes", RUNES_X)
+        Caption("Gear Set", GEAR_X)
+        y = y - HEAD_H
+
+        -- By spec (SL.List's order: the spec order, gear-only last), your spec first.
+        local groups, byKey = {}, {}
+        for _, lo in ipairs(list) do
+            local key = lo.specID or ANY
+            local g = byKey[key]
+            if not g then
+                g = { key = key, rows = {} }
+                byKey[key] = g
+                groups[#groups + 1] = g
+            end
+            g.rows[#g.rows + 1] = lo
+        end
+        local current = LM.GetCurrentSpecID()
+        for i, g in ipairs(groups) do
+            if g.key == current and i > 1 then
+                table.remove(groups, i)
+                table.insert(groups, 1, g)
+                break
+            end
+        end
+
+        local gearIcons = {}
+        for _, set in ipairs(LM.ListEquipmentSets()) do gearIcons[set.name] = set.icon end
+
+        local first = true
+        for _, g in ipairs(groups) do
+            SpecHeader(parent, g.key, #g.rows, y)
+            y = y - SPEC_H
+            for i, lo in ipairs(g.rows) do
+                Row(parent, lo, y, i % 2 == 0, gearIcons, first)
+                first = false
+                y = y - ROW_H
+            end
+        end
+        return y
+    end
+end
 
 -------------------------------------------------------------------------------
 --  The tab: one page (owner 2026-12-09, option C). From the top: the setup
@@ -1182,7 +1539,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
         end
     else
         y = SectionCard(parent, y, W, "loadouts", "LOADOUTS",
-            EllesmereUI.L("Your saved talents, runes and gear sets."), LoadoutsBody)
+            EllesmereUI.L("Your saved talents, runes and gear sets."), LoadoutsBody, LoadoutsHeader)
         y = SectionCard(parent, y, W, "activities", "ACTIVITIES",
             EllesmereUI.L("The loadout each dungeon, raid and PvP place uses."), ActivitiesBody)
     end

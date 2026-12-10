@@ -3182,6 +3182,10 @@ function API.LoadoutActive(id)
     if IS_FOREVER or not (lo and lo.configID and lo.specID) then return false end
     return API.IsLoadoutActive(lo.specID, lo.configID) and true or false
 end
+-- A saved loadout's talent loadout (configID) or gear set (name) that no
+-- longer exists; false while the game's lists are still loading (retail).
+function API.SavedTalentMissing(configID) return not IS_FOREVER and Switch.TalentMissing(configID) or false end
+function API.SavedGearMissing(setName) return not IS_FOREVER and Switch.GearMissing(setName) or false end
 -- How many saved loadouts besides exceptID (a saved loadout's id) use a set.
 -- WoW Forever: the place loadouts that name it.
 function API.SetUsers(setName, exceptID)
