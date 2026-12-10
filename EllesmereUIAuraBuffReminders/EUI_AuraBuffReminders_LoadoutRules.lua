@@ -417,13 +417,13 @@ function R.OtherSpecPick(o)
     return nil
 end
 
--- What /elm was asked: "trace", "save", "preview raid", "preview swap",
+-- What /elm was asked: "trace", "save", "tour", "preview raid", "preview swap",
 -- "preview help" (preview with no known target) or "open" (the tab).
 function R.SlashCommand(msg)
     local words = {}
     for w in tostring(msg or ""):lower():gmatch("%S+") do words[#words + 1] = w end
     local first = words[1]
-    if first == "trace" or first == "save" then return first end
+    if first == "trace" or first == "save" or first == "tour" then return first end
     if first == "preview" then
         if words[2] == "raid" or words[2] == "swap" then return "preview " .. words[2] end
         return "preview help"
@@ -595,6 +595,70 @@ function R.EnterAction(o)
     if not o.hasPick then return "none" end
     if o.pickSpec ~= nil and o.pickSpec ~= o.currentSpec and not o.specFree then return "spec" end
     return R.RecheckMode({ differs = o.differs, playerPickedHere = o.pickedHere, askBeforeSwap = o.ask })
+end
+
+-------------------------------------------------------------------------------
+--  Page rules (owner 2026-12-09): raid order, the setup checklist and the
+--  in-page tour. Texts are English literals; the options layer localizes them.
+-------------------------------------------------------------------------------
+-- A new list of raids, most bosses first; ties keep the input order.
+function R.MainRaidFirst(raids, bossCount)
+    local out = {}
+    for i, raid in ipairs(raids or {}) do out[i] = { raid = raid, idx = i, n = (bossCount and bossCount[raid.id]) or 0 } end
+    table.sort(out, function(a, b)
+        if a.n ~= b.n then return a.n > b.n end
+        return a.idx < b.idx
+    end)
+    for i, e in ipairs(out) do out[i] = e.raid end
+    return out
+end
+
+-- The setup checklist: { key, done, tourStep } per step. s = { enabled, saved,
+-- placed, hasSets, hasLoadouts }.
+function R.SetupSteps(forever, s)
+    s = s or {}
+    if forever then
+        return {
+            { key = "enable", done = s.enabled and true or false, tourStep = 1 },
+            { key = "gearSet", done = s.hasSets and true or false, tourStep = 2 },
+            { key = "addLoadout", done = s.hasLoadouts and true or false, tourStep = 2 },
+        }
+    end
+    return {
+        { key = "enable", done = s.enabled and true or false, tourStep = 1 },
+        { key = "saveLoadout", done = s.saved and true or false, tourStep = 2 },
+        { key = "places", done = s.placed and true or false, tourStep = 6 },
+    }
+end
+
+-- The in-page tour: { section, anchor, text } per step.
+function R.PageTourSteps(forever)
+    if forever then
+        return {
+            { section = "general", anchor = "enable",
+              text = "Turn Loadout Manager on here. Auto-Swap decides whether it swaps on its own or asks you first." },
+            { section = "loadouts", anchor = "addRow",
+              text = "Pick a gear set and a spec, tick the content it is for, then press Add Loadout." },
+            { section = "loadouts", anchor = "cards",
+              text = "Edit and delete your loadouts on these cards.\nThat is it. It swaps, or asks, as you enter content.\n/elm opens this page again." },
+        }
+    end
+    return {
+        { section = "general", anchor = "enable",
+          text = "Turn Loadout Manager on here. Auto-Swap decides whether it swaps on its own or asks you first." },
+        { section = "loadouts", anchor = "add",
+          text = "Add Loadout saves a loadout: a name, your talents, runes and a gear set. You can also save one from the talent screen." },
+        { section = "loadouts", anchor = "gearColumn",
+          text = "Gear sets are made in Blizzard's Equipment Manager (character screen). This column shows the gear set each loadout uses." },
+        { section = "loadouts", anchor = "switch",
+          text = "Switch changes to this loadout: its spec, talents, runes and gear." },
+        { section = "loadouts", anchor = "menu",
+          text = "The ... menu has Edit, Update from what I have on, Rename and Delete. The talent screen has a Save / Update Loadout button too." },
+        { section = "activities", anchor = "filter",
+          text = "Show limits the list to one spec's loadouts, or all of them." },
+        { section = "activities", anchor = "table",
+          text = "Pick which loadout each place uses. A place left empty uses its category default.\nThat is it. It swaps, or asks, as you enter content.\n/elm opens this page again." },
+    }
 end
 
 function R.SwitchOnSpec(o)
