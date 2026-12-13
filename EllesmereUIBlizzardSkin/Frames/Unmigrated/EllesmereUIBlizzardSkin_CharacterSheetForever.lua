@@ -135,12 +135,13 @@ local ROW_LIFT = 8
 -- The stat lines' label and value (owner 2026-11-30: 1 up from 10; the
 -- section titles keep 11, the average item level its own).
 local STAT_ROW_SIZE = 11
--- One region's single anchor, raised by dy (Blizzard's own offsets kept;
--- its rows' Init only sets text, so the pooled row keeps it).
+-- One region's anchors, raised by dy (Blizzard's own offsets kept; its rows'
+-- Init only sets text, so the pooled row keeps them). The offsets are shifted
+-- by the game, never read: in combat a stat value can be a secret, its text
+-- makes the value's anchoring secret, and GetPoint then hands back secret
+-- offsets that no arithmetic may touch.
 local function LiftRegion(region, dy)
-    if not region or region:GetNumPoints() ~= 1 then return end
-    local point, rel, relPoint, x, y = region:GetPoint(1)
-    region:SetPoint(point, rel, relPoint, x, (y or 0) + dy)
+    if region then region:AdjustPointsOffset(0, dy) end
 end
 
 -- Blizzard writes a buffed or lowered stat's number with an inline color code
@@ -408,14 +409,13 @@ end
 -- clears the frames of the columns' bottom slots (set at the build, the
 -- style being latched for the session).
 local SLOT_FRAME = 9
+local MID_GAP = 3    -- the middle weapon slot's lines off its top and bottom edges
 local stockPane      -- Blizz Default: the left pane, which the side weapon lines stop at
 
--- Where each slot's text sits: "R" right of it, "L" left of it, "B" below
--- it, "T" above it. The inner side for the two columns; the outer side for
--- the outer weapon slots (the ranged text past the ammo slot while that
--- shows); below the middle weapon slot, whose sides are taken and whose top
--- holds the flyout arrow, or above it under Blizz Default (Blizzard's frame
--- border leaves no room under it). Shirt, tabard and ammo carry none
+-- Where each slot's text sits: "R" right of it, "L" left of it, "B" round
+-- the middle weapon slot (its sides are taken). The inner side for the two
+-- columns; the outer side for the outer weapon slots (the ranged text past
+-- the ammo slot while that shows). Shirt, tabard and ammo carry none
 -- (shirt and tabard carry none on retail either).
 local TEXT_SIDE = {
     CharacterHeadSlot = "R", CharacterNeckSlot = "R", CharacterShoulderSlot = "R",
@@ -607,7 +607,7 @@ local function ApplyLabelFonts(d)
     d.fontVer = textVer
 end
 
--- Blizz Default: a weapon slot's lines capped at the room they have
+-- Blizz Default: an outer weapon slot's lines capped at the room they have
 -- (the stats and dps take its width, justified to their anchored side; the
 -- enchant shrinks to it when wider), cut short rather than run past it.
 -- Room the item level takes at the head of the first line.
@@ -642,10 +642,9 @@ end
 -- enchant, a line moving up when the one above it is empty. Beside a slot
 -- the first line sits where retail's item level does (at the slot's centre
 -- under Blizz Default) and the enchant keeps its retail spot unless the dps
--- line pushes it down; below the middle weapon slot the lines stack centred
--- under it, stats and dps sharing a row; above it (Blizz Default) they stack
--- upward, ending at its right edge. Re-run after each paint (the lines'
--- contents and heights decide the stack).
+-- line pushes it down; the middle weapon slot's enchant sits centred above
+-- it and its stats and dps share a centred row under it. Re-run after each
+-- paint (the lines' contents and heights decide the stack).
 -- The first line beside a slot: the item level on the slot side (when
 -- shown), the stats running on past it.
 local function FirstLine(d, anchor, point, rel, x, y)
@@ -667,60 +666,23 @@ local function StackWeaponText(d, anchor)
     if d.side == "B" then
         -- About 30px sit between the weapon row and the frame's bottom edge:
         -- three lines do not fit, so under the middle slot the stats and the
-        -- dps share one row, centred as a pair.
+        -- dps share one row, centred as a pair, and the enchant goes above.
         -- The item level heads the row.
-        local top = -3
         local row, gaps = rowLines, rowGaps
         wipe(row); wipe(gaps)
         if d.hasIlvl then row[#row + 1] = ilvl end
         if d.hasStats then row[#row + 1] = stats; gaps[#row] = ILVL_GAP end
         if d.hasDps then row[#row + 1] = dps; gaps[#row] = 6 end
         if #row > 0 then
-            local w, rh = 0, 0
+            local w = 0
             for i = 1, #row do
                 w = w + row[i]:GetStringWidth() + (i > 1 and gaps[i] or 0)
-                rh = math.max(rh, row[i]:GetStringHeight())
             end
-            row[1]:SetPoint("TOPLEFT", anchor, "BOTTOM", -w / 2, top)
+            row[1]:SetPoint("TOPLEFT", anchor, "BOTTOM", -w / 2, -MID_GAP)
             for i = 2, #row do row[i]:SetPoint("LEFT", row[i - 1], "RIGHT", gaps[i], 0) end
-            top = top - rh - 1
         end
-        ench:SetPoint("TOP", anchor, "BOTTOM", 0, top)
+        ench:SetPoint("BOTTOM", anchor, "TOP", 0, MID_GAP)
         ench:SetJustifyH("CENTER")
-        return
-    end
-    if d.side == "T" then
-        -- The enchant nearest the slot, then the dps, then the stats. The
-        -- columns' bottom slots keep their inner lines within their own
-        -- height, level with these, so the stack starts at those slots' top,
-        -- else just past the bronze frame. Each line ends at the slot's right
-        -- edge and runs left into the band beside the shirt and tabard (which
-        -- carry no text), capped at the left column's text edge: a centred
-        -- stack or a shared stats and dps row would run into the right
-        -- column's text.
-        local y = SLOT_FRAME + 2
-        local col, top = _G.CharacterWristSlot, anchor:GetTop()
-        local colTop = col and col:GetTop()
-        if top and colTop and colTop - top + 2 > y then y = colTop - top + 2 end
-        local right, colRight = anchor:GetRight(), col and col:GetRight()
-        CapLines(d, right and colRight and right - colRight - EX, "RIGHT")
-        ench:SetJustifyH("RIGHT")
-        if d.hasEnch then
-            ench:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 0, y)
-            y = y + ench:GetStringHeight() + 1
-        end
-        if d.hasDps then
-            dps:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 0, y)
-            y = y + dps:GetStringHeight() + 1
-        end
-        if hasFirst then
-            if d.hasIlvl then
-                ilvl:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 0, y)
-                stats:SetPoint("BOTTOMRIGHT", ilvl, "BOTTOMLEFT", -ILVL_GAP, 0)
-            else
-                stats:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 0, y)
-            end
-        end
         return
     end
     local point, rel, x = "LEFT", "RIGHT", EX
@@ -757,22 +719,28 @@ local function PlaceText(d, anchor)
     end
 end
 
+-- The ranged text sits past the ammo slot while that shows. Blizzard's XML
+-- makes the ammo slot shown and the paper doll's OnShow hides it for a class
+-- without ammo, which can come after the ranged slot's own update, so the
+-- ammo slot's show and hide run this too (as does every ranged paint).
+local function FollowAmmo(d, slot)
+    local ammo = d.ammo
+    if not ammo then return end
+    local anchor = ammo:IsShown() and ammo or slot
+    if d.anchor ~= anchor then
+        d.anchor = anchor
+        PlaceText(d, anchor)
+    end
+end
+
 -- One slot's text. Runs from Blizzard's per-slot update (only while the
 -- slots are shown), from the options refreshers and from item data landing.
 local function PaintSlotText(slot)
     local d = FFD[slot]
     local stats = d and d.stats
     if not stats then return end
-    -- The ranged text sits past the ammo slot while that shows (checked
-    -- ahead of the memo: the ammo slot comes and goes with the class).
-    local ammo = d.ammo
-    if ammo then
-        local anchor = ammo:IsShown() and ammo or slot
-        if d.anchor ~= anchor then
-            d.anchor = anchor
-            PlaceText(d, anchor)
-        end
-    end
+    -- Ahead of the memo: the ammo slot comes and goes with the class.
+    FollowAmmo(d, slot)
     -- Memo: the equipped link and the settings version are every input.
     local slotID = slot:GetID()
     local link = GetInventoryItemLink("player", slotID)
@@ -872,10 +840,7 @@ local function PaintSlotText(slot)
         local lr, rl = head and head:GetRight(), hands and hands:GetLeft()
         ench:SetWidth((lr and rl and rl > lr) and (rl - lr - 2 * (EX - EX_LOOK)) * 0.45 or 0)
     end
-    if dps then
-        d.hasEnch = name ~= ""
-        StackWeaponText(d, d.anchor)
-    end
+    if dps then StackWeaponText(d, d.anchor) end
 end
 
 -- The slots went away (tab, pet view, close): nothing waits any more; a
@@ -934,7 +899,7 @@ local function BuildSlotText()
     -- Blizz Default: the text goes past Blizzard's bronze slot frames.
     local fv = ns.CharSheetForever()
     if fv then
-        EX, WY = SLOT_FRAME + 4, 0
+        EX, WY, MID_GAP = SLOT_FRAME + 4, 0, SLOT_FRAME + 2
         stockPane = _G.CharacterFrame and _G.CharacterFrame.LeftPaneHost
     end
     itemWatch = CreateFrame("Frame")
@@ -964,12 +929,8 @@ local function BuildSlotText()
         local side, slot = TEXT_SIDE[name], _G[name]
         if side and slot then
             -- Without a ranged slot the off hand is the outer one on the
-            -- right; under Blizz Default the middle one's text goes above
-            -- it.
-            if side == "B" then
-                if not rangedShown then side = "R"
-                elseif fv then side = "T" end
-            end
+            -- right.
+            if side == "B" and not rangedShown then side = "R" end
             local d = GetFFD(slot)
             d.idx, d.side, d.anchor = i, side, slot
             -- One line each: a capped width (Blizz Default) cuts the
@@ -986,7 +947,13 @@ local function BuildSlotText()
             d.ench:SetFont(path, DB("charSheetEnchantSize") or 9, "")
             d.ench:SetWordWrap(false)
             ApplyLabelFonts(d)
-            if slot == ranged then d.ammo = _G.CharacterAmmoSlot end
+            local ammo = slot == ranged and _G.CharacterAmmoSlot
+            if ammo then
+                d.ammo = ammo
+                local function Follow() FollowAmmo(d, slot) end
+                ammo:HookScript("OnShow", Follow)
+                ammo:HookScript("OnHide", Follow)
+            end
             PlaceText(d, slot)
         end
     end
@@ -997,6 +964,23 @@ local function BuildSlotText()
         local slot = _G[SLOTS[i]]
         if slot and slot:IsVisible() then PaintSlotText(slot) end
     end
+    -- That first paint comes before the sheet has its size, so the enchant
+    -- caps and the side weapon lines' pane caps read no rects and the lines
+    -- stay uncut: one repaint a frame later, once (a hidden frame shown only
+    -- here, which hides itself first).
+    local settle = CreateFrame("Frame")
+    settle:SetScript("OnUpdate", function(self)
+        self:Hide()
+        self:SetScript("OnUpdate", nil)
+        for i = 1, #SLOTS do
+            local slot = _G[SLOTS[i]]
+            local d = slot and FFD[slot]
+            if d and slot:IsVisible() then
+                d.paintLink = nil
+                PaintSlotText(slot)
+            end
+        end
+    end)
 end
 
 -- Options refreshers: the retail slot text setters (Show Item Level, Show
@@ -1208,6 +1192,7 @@ end
 
 -- Options-page refresh: the Icon Zoom slider lands here (the retail sheet's
 -- own refresher is replaced, it walks the retail slot list).
+local refreshEquipmentPickerIcons
 function EllesmereUI._refreshCharSheetIconZoom()
     local z = Zoom()
     for _, d in pairs(FFD) do
@@ -1216,6 +1201,7 @@ function EllesmereUI._refreshCharSheetIconZoom()
             ns.WSkin.SetIconCrop(d.cropIcon, z)
         end
     end
+    if refreshEquipmentPickerIcons then refreshEquipmentPickerIcons() end
 end
 
 --------------------------------------------------------------------------------
@@ -1731,9 +1717,14 @@ local function BuildModeTabSkin(frame, WSkin, inspect)
     end, host
 end
 
+-- Use Side Tabs: a saved pick wins; never picked, the Gamepad interface
+-- style takes the side tabs (its controller bar covers the bottom ones;
+-- owner 2026-12-05).
 function ns.ForeverSideTabsEnabled()
     local db = EllesmereUIDB
-    return db ~= nil and db.charSheetForeverTabs == true
+    local v = db and db.charSheetForeverTabs
+    if v ~= nil then return v == true end
+    return EllesmereUI.PadGamepadUI() == true
 end
 
 -- The sheets built this session (the character and inspect windows), by
@@ -1800,6 +1791,8 @@ local function BuildBottomModeTabs(frame, WSkin, inspect)
             if tab:IsForbidden() or tab:IsProtected() then return end
             if tab:IsShown() then
                 local size = labelSizes[i]
+                -- Fresh and unbounded each pass: a skin-time measure can be short, and a clipped label reads its clip.
+                size.text = size.label:GetUnboundedStringWidth()
                 count = count + 1
                 textWidth = textWidth + size.text
                 minPad = math.min(minPad, size.minPad)
@@ -1821,7 +1814,12 @@ local function BuildBottomModeTabs(frame, WSkin, inspect)
                 local labelWidth = math.max(1, size.text * fit)
                 local width = math.max(1, 2 * pad + labelWidth - rightTrim)
                 if tab:GetWidth() ~= width then tab:SetWidth(width) end
-                if size.label:GetWidth() ~= labelWidth then size.label:SetWidth(labelWidth) end
+                -- Clip only when the row is short; a fitting label stays unbounded.
+                local clip = fit < 1 and labelWidth or 0
+                if size.clip ~= clip then
+                    size.clip = clip
+                    size.label:SetWidth(clip)
+                end
                 local point, relative, relativePoint, offset, y = tab:GetPoint(1)
                 if tab:GetNumPoints() ~= 1 or point ~= "TOPLEFT" or relative ~= host
                     or relativePoint ~= "TOPLEFT" or offset ~= x or y ~= 0 then
@@ -1847,7 +1845,7 @@ local function BuildBottomModeTabs(frame, WSkin, inspect)
         local label = art.label
         label:SetWordWrap(false)
         local minPad = math.max(0, (height - label:GetStringHeight()) / 2)
-        labelSizes[i] = { label = label, text = label:GetStringWidth(), minPad = minPad }
+        labelSizes[i] = { label = label, text = 0, minPad = minPad }
         label:ClearAllPoints()
         label:SetPoint("CENTER", tab, "CENTER", 0, 0)
         label:SetJustifyH("CENTER")
@@ -2192,6 +2190,9 @@ local function SkinPaperDollHeader(WSkin, modelBg, sidebarBg, tabSize, levelSize
         for _, entry in ipairs(tabs) do
             if entry.tab:IsShown() then
                 if entry.tab:IsProtected() then return end
+                -- Fresh and unbounded each pass: a skin-time measure can be short, and a clipped label reads its clip.
+                entry.width = math.max(1, entry.label:GetUnboundedStringWidth())
+                entry.underline:SetWidth(entry.width)
                 total = total + entry.width
                 count = count + 1
             end
@@ -2204,6 +2205,8 @@ local function SkinPaperDollHeader(WSkin, modelBg, sidebarBg, tabSize, levelSize
             if tab:IsShown() then
                 local w = entry.width * ratio + gap
                 tab:SetWidth(w)
+                -- Clip only when the row is short; a fitting label stays unbounded.
+                entry.label:SetWidth(ratio < 1 and entry.width * ratio or 0)
                 tab:ClearAllPoints()
                 tab:SetPoint("TOPLEFT", tabHost, "TOP", x, tabTop)
                 x = x + w
@@ -2220,8 +2223,7 @@ local function SkinPaperDollHeader(WSkin, modelBg, sidebarBg, tabSize, levelSize
             label:SetWordWrap(false)
             label:SetText(name)
             local width = math.max(1, label:GetStringWidth())
-            label:SetPoint("LEFT", tab, "LEFT", gap / 2, 0)
-            label:SetPoint("RIGHT", tab, "RIGHT", -gap / 2, 0)
+            label:SetPoint("CENTER", tab, "CENTER", 0, 0)
             label:SetJustifyH("CENTER")
             local underline = tab:CreateTexture(nil, "OVERLAY")
             underline:SetSize(width, OnePixel(tab))
@@ -2247,6 +2249,7 @@ local function SkinPaperDollHeader(WSkin, modelBg, sidebarBg, tabSize, levelSize
     end
     hooksecurefunc("PaperDollFrame_UpdateSidebarTabLayout", Layout)
     hooksecurefunc("PaperDollFrame_UpdateSidebarTabs", Sync)
+    tabHost:HookScript("OnShow", Layout)
     Layout()
     Sync()
 end
@@ -2302,8 +2305,15 @@ local SHEET_BAR_STEADY_IDLE, SHEET_BAR_STEADY_HOVER = 0.25, 0.5
 -- quarter strength, half while the list or the bar is under the pointer, the
 -- thumb never brightened. Blizzard shows the bar only while the list scrolls
 -- (SetHideIfUnscrollable), so only its strength is ours. ... : frames whose
--- enter means the pointer may have left the list (its panel, the window: a
--- row with the mouse inside the list takes the list's own leave).
+-- enter means the pointer may have moved on or off the list (its panel, the
+-- window: a row inside the list takes the window's leave).
+--
+-- Only a frame that already takes the pointer is hooked: a mouse script hook
+-- turns a frame's clicks on, and the list and its panel take no mouse. Turned
+-- on, the list swallows the clicks of the quest greeting's title buttons
+-- (children of the panel at the list's own frame level, not of the list), so
+-- no quest could be picked from an NPC offering several. A hooked frame's
+-- click state is put back as it was read.
 function ns.ForeverSteadyBar(bar, area, ...)
     if not (bar and area) or GetFFD(bar).steadyBar then return end
     GetFFD(bar).steadyBar = true
@@ -2314,8 +2324,12 @@ function ns.ForeverSteadyBar(bar, area, ...)
         if bar:GetAlpha() ~= alpha then bar:SetAlpha(alpha) end
     end
     for _, region in pairs({ area, bar, track, thumb, ... }) do
-        region:HookScript("OnEnter", Update)
-        region:HookScript("OnLeave", Update)
+        if region:IsMouseMotionEnabled() then
+            local clicks = region:IsMouseClickEnabled()
+            region:HookScript("OnEnter", Update)
+            region:HookScript("OnLeave", Update)
+            if region:IsMouseClickEnabled() ~= clicks then region:SetMouseClickEnabled(clicks) end
+        end
     end
     Update()
 end
@@ -3581,8 +3595,8 @@ local function HookEquipmentSkin(WSkin, sheet)
                 Paint(surface)
             end
             surface.layout()
-            -- Retain the center half of each icon.
-            if math.abs(icon:GetTexCoord() - 0.25) > 0.0001 then WSkin.SetIconCrop(icon, 0.25) end
+            local z = Zoom()
+            if math.abs(icon:GetTexCoord() - z) > 0.0001 then WSkin.SetIconCrop(icon, z) end
         end
         local area, grid = box.SelectedIconArea, popup.IconSelector
         local preview = area and area.SelectedIconButton
@@ -3639,6 +3653,7 @@ local function HookEquipmentSkin(WSkin, sheet)
             if preview then DressIcon(preview) end
             if grid and grid.ScrollBox then grid.ScrollBox:ForEachFrame(DressIcon) end
         end)
+        refreshEquipmentPickerIcons = refreshPickerIcons
         if grid and grid.ScrollBox then hooksecurefunc(grid.ScrollBox, "Update", refreshPickerIcons) end
         if preview and preview.SetIconTexture then hooksecurefunc(preview, "SetIconTexture", refreshPickerIcons) end
 

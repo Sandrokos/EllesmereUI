@@ -48,6 +48,10 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 --  and the caller runs RoundCorners, while the owner is not rounded, while a
 --  body texture is left without the mask (the walk tries it again) or when no
 --  corner rounds.
+--  EllesmereUI.RoundedResized(owner), from an OnSizeChanged of a frame whose
+--  size reaches the owner's shape or ring (a window or popup rounded before
+--  the game laid it out): fits the owner again only when the corners it draws
+--  differ at the sizes now; every other resize costs a few size reads.
 --
 --  Masks: rounded-<r>.tga / rounded-inv-<r>.tga, (2r + 1) texels square
 --  (.tools/rounded-glow/make_rounded_masks.py), sliced at r texels; no larger,
@@ -70,8 +74,10 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 --  edge art (.tools/rounded-glow/make_glow_corners.py), its peak on the
 --  rounded outline. Below half the glow width a corner piece spans the whole
 --  band and the sides start past it, so they never overlap.
---  Pieces drawn outside the body stay square: the Raid Frames aggro and
---  dispel borders and party portrait, the Unit Frames threat border.
+--  Pieces drawn outside the body stay square: the Raid Frames dispel borders
+--  and party portrait, the Unit Frames threat border. The Raid Frames aggro
+--  border rounds as an owner of its own (no body, itself the border:
+--  ns.RF_RoundThreat), its ring at its frame's radius and corners.
 --  Aura and cooldown icons (EllesmereUI.RoundAuraCorners, given the border
 --  style the caller drew) round on the same three styles: Solid as above,
 --  Glow / Shadow with the icon masked round over the border's whole rect and
@@ -333,19 +339,28 @@ local maskState = setmetatable({}, { __mode = "k" })   -- body mask -> its owner
 local ART_WAIT_MAX = 10            -- seconds: art that never loads gets its masks back
 
 -- A texture given secret art (an enemy's cast icon in restricted combat) may
--- answer secret: never tested, read as loaded.
+-- answer secret: never tested, read as loaded. So does a texture the game
+-- refuses to let us read at all: a region of an aura button while auras are
+-- restricted (a tint joined to a frame's body by EllesmereUI.RoundedAttach),
+-- where the read raises (website report 2026-12-01: an error every frame of
+-- the wait, the texture never leaving it).
 local function Loading(r)
     if not r.IsObjectLoaded then return false end
-    local loaded = r:IsObjectLoaded()
-    if issecretvalue(loaded) then return false end
+    local ok, loaded = pcall(r.IsObjectLoaded, r)
+    if not ok or issecretvalue(loaded) then return false end
     return not loaded
 end
 
-local function HasMask(tex, m)
+local function MaskOn(tex, m)
     for i = 1, tex:GetNumMaskTextures() or 0 do
         if tex:GetMaskTexture(i) == m then return true end
     end
     return false
+end
+-- False too while the texture cannot be read (above).
+local function HasMask(tex, m)
+    local ok, on = pcall(MaskOn, tex, m)
+    return ok and on
 end
 
 local function ArtWaitTick(self)
@@ -365,8 +380,12 @@ local function ArtWaitTick(self)
                 -- A body mask only while that body still holds the texture (a
                 -- radius of 0, or the texture leaving the body, dropped it
                 -- meanwhile); any other mask unless it is back on already.
-                if (not st or (st.mask == m and st.masked[tex])) and not HasMask(tex, m) then
-                    AddMask(tex, m)
+                if (not st or (st.mask == m and st.masked[tex])) and not HasMask(tex, m)
+                    and not AddMask(tex, m) and st and st.mask == m then
+                    -- Refused (a restricted aura button's region): the body's
+                    -- next walk seats it again.
+                    st.masked[tex] = nil
+                    st.missed = true
                 end
             end
         end
@@ -1565,6 +1584,8 @@ local function Fit(st)
 end
 
 local function Paint(st, radius, inner, cont, glow)
+    -- What this pass drew with (EllesmereUI.RoundedResized compares).
+    st.pR, st.pI, st.pC, st.pG = radius, inner, cont or false, glow or false
     if cont then SolidOn(st, cont, radius, inner) else SolidOff(st) end
     if glow then GlowOn(st, st.border, glow, radius) else GlowOff(st) end
 end
@@ -1720,6 +1741,36 @@ function EllesmereUI.RoundedSetCorners(owner, corners)
     if st.border then byBorder[st.border] = st end
     Refit(owner)
     return true
+end
+
+-- A rounded owner whose shape or ring changed size. Its masks and ring pieces
+-- hang from their frames by points and follow on their own; only the caps
+-- move them: the radius and inner radius the shape's short side allows
+-- (Fit), and a Glow / Shadow ring's corner, held to half the glow's short
+-- side, whose pieces also read that half while it is under the band
+-- (GlowOn, GlowPieces). So it fits again, as a pixel-grid move does (no body
+-- walk), only when one of those differs from the last pass. Returns true
+-- when it fit again.
+function EllesmereUI.RoundedResized(owner)
+    local st = owner and DropStale(owner, state[owner])
+    if not (st and st.on) then return false end
+    local radius, inner, cont, glow = Fit(st)
+    local moved = radius ~= st.pR or inner ~= st.pI or (cont or false) ~= st.pC or (glow or false) ~= st.pG
+    if not moved and glow then
+        local gl = st.glow
+        local E = glow.backdropInfo and glow:GetEdgeSize()
+        if not (gl and gl.on and E and E > 0) then
+            moved = true
+        else
+            local half, was = HalfSide(glow), gl.half
+            local S = E / 2 + radius
+            if half and S > half then S = half end
+            moved = S ~= gl.S or E ~= gl.E
+                or ((half and half < E) and half or false) ~= ((was and was < E) and was or false)
+        end
+    end
+    if moved then Refit(owner) end
+    return moved
 end
 
 -------------------------------------------------------------------------------

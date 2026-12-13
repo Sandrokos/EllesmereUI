@@ -56,15 +56,16 @@ for i = 1, #ns.NPO_TEXT_SLOTS do
 end
 
 -- Custom text popup for a text position: the template is stored in
--- <slot>CustomFormat, then onSave selects Custom for the position.
-function ns.NPO_EditCustomText(slotKey, onSave)
+-- <slot>CustomFormat, then onSave selects Custom for the position. undo: as
+-- TextTags.EditPopup's (the save as one step).
+function ns.NPO_EditCustomText(slotKey, onSave, undo)
     local env = ns._NPO_OptEnv
     local key = slotKey .. "CustomFormat"
     -- The slot's color as the nameplate preview paints it (Text Coloring mode),
     -- copied: the level color is a reused table.
     local c = ns.NPO_PreviewSlotColor(slotKey)
     EllesmereUI.TextTags.EditPopup({
-        cat = ns.NP_TextTags, color = c and { r = c.r, g = c.g, b = c.b }, onSave = onSave,
+        cat = ns.NP_TextTags, color = c and { r = c.r, g = c.g, b = c.b }, onSave = onSave, undo = undo,
         tagNotes = { hp = EllesmereUI.L("shows DEAD") },
         get = function() return env.DB()[key] end,
         set = function(txt) env.DB()[key] = txt end,
@@ -117,10 +118,14 @@ function ns.NPO_SetBorderClassMode(db, on)
     db.borderClassColored = on
 end
 -- The Custom Color swatch: the Custom border's color with its alpha (custom),
--- else the Basic border's color.
+-- else the Basic border's color (its alpha kept in the color).
 function ns.NPO_SetBorderCustomColor(db, custom, r, g, b, a)
-    db[custom and "customBorderColor" or "borderColor"] = { r = r, g = g, b = b }
-    if custom and a ~= nil then db.customBorderAlpha = a end
+    if custom then
+        db.customBorderColor = { r = r, g = g, b = b }
+        if a ~= nil then db.customBorderAlpha = a end
+    else
+        db.borderColor = { r = r, g = g, b = b, a = a or 1 }
+    end
 end
 -- A Border Color pick as the swatches make it: Class Colored selects the mode;
 -- a Custom Color (v.r, v.g, v.b, v.a) first leaves Class Colored, then takes
@@ -281,11 +286,11 @@ function ns.NPO_BorderColorSwatches(rgn, custom)
         return 1, 1, 1
     end
     return {
-        { tooltip = "Custom Color", hasAlpha = custom,
+        { tooltip = "Custom Color", hasAlpha = true,
           getValue = function()
               local c = (DB() and DB()[key]) or defaults[key]
               if custom then return c.r, c.g, c.b, DBVal("customBorderAlpha") or defaults.customBorderAlpha or 1 end
-              return c.r, c.g, c.b
+              return c.r, c.g, c.b, c.a or 1
           end,
           setValue = function(r, g, b, a)
               ns.NPO_SetBorderCustomColor(DB(), custom, r, g, b, a)
@@ -1019,6 +1024,9 @@ local function BuildDisplayLayout(parent, y, ctx)
     -----------------------------------------------------------------------
     local coreHeader
     coreHeader, h = W:SectionHeader(parent, "CORE POSITIONS", y);  y = y - h
+    if ns.NPO_BuildAuraPositionControls then
+        y = ns.NPO_BuildAuraPositionControls(parent, y, W, DB, UpdatePreview)
+    end
 
     -- Subtitle hint next to the section header's title (the header's own label:
     -- a page built again keeps its earlier dresses' font strings, idle, among
@@ -1151,6 +1159,12 @@ local function BuildDisplayLayout(parent, y, ctx)
 
     local function CoreSet(pos, k, v)
         local db = DB()
+        local independent = db.independentAuraPositions == true and db.auraPositionSchema == 2
+        if independent and (k == "rare" or k == "quest" or k == "faction")
+            and DBVal("classificationIncludeFaction") == true then
+            db.factionSlot = DBVal("classificationSlot")
+            db.classificationIncludeFaction = false
+        end
         -- The Elite/Rare and Quest Indicators and Quest Objective Text are the
         -- view's inputs: the view settles into its own keys before any of them
         -- changes, so what the slots show stays as it was.
@@ -1159,7 +1173,7 @@ local function BuildDisplayLayout(parent, y, ctx)
             if v then
                 local old = DBVal("debuffSlot")
                 local merged = DBVal("debuffIncludeCC") == true
-                if DBVal("ccSlot") == pos then
+                if DBVal("ccSlot") == pos and (db.independentAuraPositions ~= true or db.auraPositionSchema ~= 2) then
                     -- CC already here on its own: the two become Debuffs + CC.
                     db.ccSlot = "none"
                     merged = true
@@ -1180,7 +1194,7 @@ local function BuildDisplayLayout(parent, y, ctx)
             end
         elseif k == "ccs" then
             if v then
-                if DBVal("debuffSlot") == pos then
+                if DBVal("debuffSlot") == pos and (db.independentAuraPositions ~= true or db.auraPositionSchema ~= 2) then
                     db.debuffIncludeCC = true
                     db.ccSlot = "none"
                 else
@@ -1211,8 +1225,8 @@ local function BuildDisplayLayout(parent, y, ctx)
                     -- Brought back from None: only the half that was checked.
                     if old == "none" then db[otherKey] = true end
                     db.classificationSlot = pos
-                    -- Faction already here on its own joins them.
-                    if DBVal("factionSlot") == pos then
+                    -- Faction already here on its own joins them in Slot Based.
+                    if not independent and DBVal("factionSlot") == pos then
                         db.classificationIncludeFaction = true
                         db.factionSlot = "none"
                     end
@@ -1233,7 +1247,7 @@ local function BuildDisplayLayout(parent, y, ctx)
             end
         elseif k == "faction" then
             if v then
-                if DBVal("classificationSlot") == pos then
+                if not independent and DBVal("classificationSlot") == pos then
                     db.classificationIncludeFaction = true
                     db.factionSlot = "none"
                 else
@@ -1984,7 +1998,12 @@ local function BuildDisplayLayout(parent, y, ctx)
         local db = DB()
         for k in pairs(CoreCog.AURA) do
             if CoreHas(pos, k) then
-                if field == "size" then db[ns.NP_CORE_SIZE_KEY[k]] = v else ns.NPO_AuraWrite(db, k, field, v) end
+                if field == "size" then
+                    if ns.NPO_SetAuraElementSize then ns.NPO_SetAuraElementSize(db, k, v)
+                    else db[ns.NP_CORE_SIZE_KEY[k]] = v end
+                else
+                    ns.NPO_AuraWrite(db, k, field, v)
+                end
             end
         end
     end
@@ -2763,13 +2782,14 @@ local function BuildDisplayLayout(parent, y, ctx)
     local function TextCellCfg(s)
         local function get() return DBVal(s.key) end
         -- Custom opens its popup; a saved template selects it (the new cell reports
-        -- the write to Spec Overrides, as Add Text Slot does).
-        local values = ns.NPO_CustomTextValues(textElementValues, get, function()
+        -- the write to Spec Overrides, as Add Text Slot does). The save is one undo
+        -- step on the dropdown's row (btn: the dropdown the entry was picked from).
+        local values = ns.NPO_CustomTextValues(textElementValues, get, function(btn)
             ns.NPO_EditCustomText(s.key, function()
                 optState._npNotifySlot = s.key
                 TextSlotSetValue(s.key, "custom")
                 optState._npNotifySlot = nil
-            end)
+            end, { frame = btn, deep = true, after = TextUndoAfter })
         end)
         return { type="dropdown", text=s.label, undoDeep=true, undoCogShallow=true, values=values, order=textElementOrder,
           getValue=get,

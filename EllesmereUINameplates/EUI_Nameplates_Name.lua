@@ -88,7 +88,7 @@ function NameplateFrame:UpdateName()
     local name = EllesmereUI.WithSurname(UnitName(unit))
     if type(name) == "string" then
         name = ns.NP_FormatName(name, slot, unit)  -- the slot's Name Format
-        ns.SetNameElementText(self.name, el, name, unit, slot)
+        ns.SetNameElementText(self.name, el, name, unit, slot, el == "nameLevel" and self._nameCapW or nil)
         -- Debuff coloring's Color Name copies follow the text (RefreshNamePosition
         -- passes it on too).
         if p and p.nameRaidMarkerEnabled == true then
@@ -100,6 +100,15 @@ function NameplateFrame:UpdateName()
     -- Custom texts: name, level and target follow the unit.
     self:PaintCustomTexts()
 end
+-- Name | Level: the text again for a new name box (UpdateNameWidth), with its name cut
+-- to fit; the debuff color copy follows it.
+function NameplateFrame:WriteNameLevelText(slot)
+    local unit = self.unit
+    local name = EllesmereUI.WithSurname(UnitName(unit))
+    if type(name) ~= "string" then return end
+    ns.SetNameElementText(self.name, "nameLevel", ns.NP_FormatName(name, slot, unit), unit, slot, self._nameCapW)
+    if ns.DebuffColors_NameChanged then ns.DebuffColors_NameChanged(self) end
+end
 -- Places an icon of a Core Positions slot (the raid marker, the Elite/Rare and Quest
 -- indicators, the Quest Objective Text, the faction badge; sz: its height) by the slot's
 -- own rule: centred
@@ -109,7 +118,7 @@ end
 -- at Bottom.
 -- The Core Positions chain (ns.NP_CoreChain) places the first shown element of a shared
 -- slot with it too.
-local function PlaceSlotIcon(plate, f, pos, xOff, yOff, lift, sz)
+local function PlaceNativeSlotIcon(plate, f, pos, xOff, yOff, lift, sz)
     local cpPush = GetClassPowerTopPush(plate)
     f:ClearAllPoints()
     if pos == "top" then
@@ -131,7 +140,25 @@ local function PlaceSlotIcon(plate, f, pos, xOff, yOff, lift, sz)
         PP.Point(f, "TOP", plate.cast, "BOTTOM", xOff, -2 + yOff)
     end
 end
-ns.NP_PlaceSlotIcon = PlaceSlotIcon
+local function PlaceIndependentSlotIcon(plate, f, pos, xOff, yOff, lift, sz)
+    if not plate._npIndependentPositions then
+        return PlaceNativeSlotIcon(plate, f, pos, xOff, yOff, lift, sz)
+    end
+    local kind = f == plate.raidFrame and "raidMarker" or f == plate.classFrame and "rareIndicator"
+        or f == plate.questFrame and "questIndicator" or f == plate.questTextFrame and "questText"
+        or f == plate.factionFrame and "factionIndicator" or nil
+    local E, db = ns.NP_ElementPositions, ns.NP_GetProfile()
+    if not E.Anchors.PlaceRegion(plate, f, kind, db) then
+        E.PlaceCoreIndicator(plate.health, f, E.ActiveCoreSlot(db, kind) or pos, kind, db, lift)
+    end
+end
+
+local PlaceSlotIcon = PlaceNativeSlotIcon
+ns.NP_PlaceSlotIcon = PlaceNativeSlotIcon
+function ns.NP_SetIndependentSlotIcons(active)
+    PlaceSlotIcon = active and PlaceIndependentSlotIcon or PlaceNativeSlotIcon
+    ns.NP_PlaceSlotIcon = PlaceSlotIcon
+end
 -- Whether the player is in a dungeon, raid, battleground or arena: there each Core Positions
 -- quest and rare element shows only while its own Show In Instances allows it.
 local function InInstance()
@@ -518,7 +545,9 @@ function NameplateFrame:UpdateFaction(artOnly)
     -- icon's current size (the indicators are a frame level above, so they draw on
     -- top); up, or down in the Bottom slot so it clears the cast bar.
     local ride = p and p.classificationIncludeFaction and ns.NP_RideFrame(self)
-    if ride then
+    if self._npIndependentPositions then
+        PlaceSlotIcon(self, self.factionFrame, slot, fxOff, fyOff, 2, sz)
+    elseif ride then
         local step = math.floor((ride._npSz or GetRareEliteIconSize()) * 0.6 + 0.5)
         if slot == "bottom" then step = -step end
         if ns.NP_CoreChained and ns.NP_CoreChained(slot) then
@@ -591,10 +620,12 @@ function NameplateFrame:UpdateNameWidth()
     local nameSlot = ns.FindNameSlot()
     local nameMarkerReserve = self._nameRaidMarkerShown == true
         and (((p and p.nameRaidMarkerSize) or defaults.nameRaidMarkerSize or 14) + 3) or 0
+    local cap   -- the name's box (nil: auto-sized)
     if nameSlot == "textSlotTop" then
         -- Above the bar: reserve a fixed slot for the inline raid marker.
         local nameW = TopNameWidth(self, barW) - nameMarkerReserve
-        PP.Width(self.name, math.max(nameW * pct / 100, 20))
+        cap = math.max(nameW * pct / 100, 20)
+        PP.Width(self.name, cap)
     elseif nameSlot == "textSlotBottomLeft" or nameSlot == "textSlotBottomRight"
         or nameSlot == "textSlotTopLeft" or nameSlot == "textSlotTopRight" then
         -- On a corner of the bar the name never truncates: no width box (auto-sized).
@@ -614,10 +645,19 @@ function NameplateFrame:UpdateNameWidth()
             end
         end
         local nameW = barW - usedWidth - nameMarkerReserve
-        PP.Width(self.name, math.max(nameW * pct / 100, 20))
+        cap = math.max(nameW * pct / 100, 20)
+        PP.Width(self.name, cap)
     else
         -- Name not in any slot, use minimal width
         PP.Width(self.name, math.max(barW * pct / 100, 20))
+    end
+    -- Name | Level cuts its name to fit the box (ns.NP_FitNameBeforeLevel): a new box
+    -- writes that text again.
+    if cap ~= self._nameCapW then
+        self._nameCapW = cap
+        if nameSlot and self.unit and GetTextSlot(nameSlot) == "nameLevel" then
+            self:WriteNameLevelText(nameSlot)
+        end
     end
     if self._cuTopName then
         local fs = self.customTop
@@ -663,7 +703,12 @@ function NameplateFrame:RefreshNamePosition(localOnly)
             self._nameRaidMarkerShown = nil
             self.nameRaidFrame:Hide()
         else
-            SetRaidTargetIconTexture(self.nameRaid, idx)
+            -- 12.2 UNTAGGED [GetRaidTargetIndex]: once tagged, drop the IS_122 branch.
+            if EllesmereUI.IS_122 == true then
+                EllesmereUI.SetRaidMarkerTexture(self.nameRaid, idx, nameMarkerSize)
+            else
+                SetRaidTargetIconTexture(self.nameRaid, idx)
+            end
             PP.Size(self.nameRaidFrame, nameMarkerSize, nameMarkerSize)
             self._nameRaidMarkerShown = true
             self.nameRaidFrame:Show()
@@ -771,7 +816,12 @@ function NameplateFrame:UpdateRaidIcon()
         if ns.NP_CoreChain then ns.NP_CoreChain(self, pos) end
         return
     end
-    SetRaidTargetIconTexture(self.raid, idx)
+    -- 12.2 UNTAGGED [GetRaidTargetIndex]: once tagged, drop the IS_122 branch.
+    if EllesmereUI.IS_122 == true then
+        EllesmereUI.SetRaidMarkerTexture(self.raid, idx, GetRaidMarkerSize())
+    else
+        SetRaidTargetIconTexture(self.raid, idx)
+    end
     local sz = GetRaidMarkerSize()
     self.raidFrame._npSz = sz
     PP.Size(self.raidFrame, sz, sz)
