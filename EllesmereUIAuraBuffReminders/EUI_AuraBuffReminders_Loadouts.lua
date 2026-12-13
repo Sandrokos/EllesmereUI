@@ -641,7 +641,7 @@ FinishRequest = function(request)
     if not request or requests[request.kind] ~= request then return end
     Switch.Trace(request, "request finished at " .. (tostring(debugstack and debugstack(2, 1, 0) or "?"):match("([%w_]+%.lua:%d+)") or "?"))
     requests[request.kind] = nil
-    if request.kind == "talent" then HideSpecChangeWarning("talents") end
+    if request.kind == "talent" then HideSpecChangeWarning("talents") else Switch.GearDone() end
     UpdateRequestEvents()
 end
 
@@ -696,6 +696,13 @@ local function ScheduleRequest(request, checkOnly)
         flushQueued = true
         C_Timer.After(0, FlushRequests)
     end
+end
+
+-- A gear swap ended, however it did: talents held for it load now, and a load
+-- the game refused meanwhile tries again.
+function Switch.GearDone()
+    local request = requests.talent
+    if request and (request.waitReason == "gear" or request.waitReason == "availability") then ScheduleRequest(request) end
 end
 
 -- Run once combat ends. The queue has no cancel, so each re-reads its
@@ -1468,11 +1475,18 @@ local function TryActivateSpecGroup(request)
     ScheduleRequest(request, true)
 end
 
--- A talent load that failed says so and waits for the next event to retry.
+-- Whether a gear swap is moving items: the game refuses a talent load then
+-- (LoadConfig Error, trace 2026-12-13).
+function Switch.GearMoving() return requests.gear ~= nil and requests.gear.verifying == true end
+
+-- A talent load that failed says so, with the game's reason if it gave one,
+-- and waits for the next event to retry.
 function Switch.LoadFailed(request, loadout)
     request.inFlight = nil
     request.reportGiveUp = true
-    DeferRequest(request, EllesmereUI.Lf("Could not load talent loadout %s.", Bad(loadout.name)))
+    local message = EllesmereUI.Lf("Could not load talent loadout %s.", Bad(loadout.name))
+    if request.loadError then message = message .. " (" .. request.loadError .. ")" end
+    DeferRequest(request, message)
 end
 
 -- Sends the load and reads the game's answer: Rules.LoadOutcome's. By the
@@ -1485,19 +1499,20 @@ function Switch.SendLoad(request)
     request.callingLoad = true
     local okStarter, starter = pcall(C_ClassTalents.GetStarterBuildActive)
     request.direct = not (okStarter and starter)
-    local ok, result
+    local ok, result, reason
     if request.direct then
-        ok, result = pcall(C_ClassTalents.LoadConfig, request.configID, true)
+        ok, result, reason = pcall(C_ClassTalents.LoadConfig, request.configID, true)
     else
         ok = pcall(C_ClassTalents.SwitchToLoadoutByName, request.loadoutName)
     end
     request.callingLoad = nil
+    request.loadError = ok and type(reason) == "string" and not issecretvalue(reason) and reason ~= "" and reason or nil
     local results = Enum.LoadConfigResult
     local outcome = Rules.LoadOutcome({ ok = ok, result = result, commitFailed = request.commitFailed,
         error = results and results.Error or 0, noChange = results and results.NoChangesNecessary or 1 })
-    Switch.Trace(request, ("load %s (config %s, send %d, direct %s) -> %s, result %s, casting %s"):format(
+    Switch.Trace(request, ("load %s (config %s, send %d, direct %s) -> %s, result %s, reason %s, casting %s"):format(
         tostring(request.loadoutName), tostring(request.configID), request.sends, tostring(request.direct),
-        outcome, tostring(result), tostring(request.casting)))
+        outcome, tostring(result), tostring(request.loadError), tostring(request.casting)))
     return outcome
 end
 -- A direct load leaves the selected loadout alone: moved once its talents
@@ -1532,7 +1547,7 @@ end
 function Switch.Resend(request)
     if not request.talentEvent then return false end
     local step = Rules.LoadResend({ event = true, cast = request.commitCastGUID or request.commitCastSucceeded,
-        busy = CommitCastRunning(), matches = ActiveTalentsMatch(request) == true,
+        busy = CommitCastRunning() or Switch.GearMoving(), matches = ActiveTalentsMatch(request) == true,
         sends = request.sends or 0, max = MAX_SWAP_RETRIES })
     if step == "wait" then return false end
     if step == "send" then
@@ -1580,6 +1595,12 @@ TryLoadTalentLoadout = function(request)
         -- selected loadout is most likely in place already, so an automatic
         -- swap holds it without a word; the comparison below settles it.
         HoldTalentRequest(request, blocker, selected)
+        return
+    end
+    -- Over in a moment: said in the trace only, and the panel stays up.
+    if Switch.GearMoving() then
+        request.tries = request.tries - 1
+        DeferRequest(request, "the gear swap is moving items", false, "gear", true)
         return
     end
     if CommitCastRunning() then
