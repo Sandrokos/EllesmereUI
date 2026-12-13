@@ -46,14 +46,9 @@ end
 -- out zones are removed from this picker list, but stored reminders for
 -- them are kept (hidden in options) and still name-match at runtime --
 -- re-adding a zone here revives its reminders in the options list too.
--- instanceID = GetInstanceInfo() 8th return, locale-proof. The season's raids
--- are also read from the Encounter Journal's Current Season tier once a raid
--- is asked about (JoinSeasonRaids below); the ones here (the journal's order, client
--- 12.1.7 JournalTierXInstance) stand in until it answers.
+-- instanceID = GetInstanceInfo() 8th return, locale-proof.
 local TALENT_REMINDER_ZONES = {
-    { name="The Tidebound Grotto",    type="raid", instanceID=2987 },
     { name="The Venomous Abyss",      type="raid", instanceID=3004 },
-    { name="The Unbinding of Kith'ix", type="raid", instanceID=3095 },
 
     { name="Murder Row",              type="dungeon", instanceID=2813 },
     { name="Den of Nalorakk",         type="dungeon", instanceID=2825 },
@@ -115,25 +110,24 @@ end
 
 -------------------------------------------------------------------------------
 --  Activities (owner 2026-11-18). A reminder names the Loadout Manager's
---  activities ("d:<instanceID>" a season dungeon on Mythic, "raid" this
---  season's raids on every difficulty, "raidold", "a:<instanceID>" an
+--  activities ("d:<instanceID>" a season dungeon on Mythic, "raidm" / "raidn"
+--  this season's raid on Mythic / below it, "raidold", "a:<instanceID>" an
 --  arena, "b:<instanceID>" a battleground, "tw", "delve", "world"): its own in
 --  reminder.acts, the ones its Not Needed reminder shows in in
 --  reminder.notNeededActs (sets). A reminder saved before either keeps its
 --  zone names and Not Needed choice and is read through them, a view: nothing
 --  is converted until the options edit it (Edit / EditNotNeeded). A zone of
---  the list above is its activities; a zone no longer on it still matches by
---  its name. The old choice reads Never as none, Current Season Instances as
---  the list's zones, All Instances as every activity but the open world.
---  "raidm" / "raidn" (Raid on Mythic / below it, until 2026-12-03) read as
---  "raid", and an edit or an import turns them into it.
+--  the list above is its activities (the raid both of its own); a zone no
+--  longer on it still matches by its name. The old choice reads Never as
+--  none, Current Season Instances as the list's zones, All Instances as
+--  every activity but the open world.
 -------------------------------------------------------------------------------
 local ZONE_ACTS = {}  -- zone name -> { [activity] = true }; nil for a zone with no ID
 for _, z in ipairs(TALENT_REMINDER_ZONES) do
     local id, acts = z.instanceID, nil
     if id then
         if z.type == "dungeon" then acts = { ["d:" .. id] = true }
-        elseif z.type == "raid" then acts = { raid = true }
+        elseif z.type == "raid" then acts = { raidm = true, raidn = true }
         elseif z.type == "arena" then acts = { ["a:" .. id] = true }
         elseif z.type == "pvp" then acts = { ["b:" .. id] = true } end
     end
@@ -144,59 +138,6 @@ for _, acts in pairs(ZONE_ACTS) do
     for k in pairs(acts) do SEASON_ACTS[k] = true end
 end
 
--- The season's raids from the Encounter Journal (owner 2026-12-07): the
--- Current Season tier is the one after the last expansion's (Blizzard_
--- EncounterJournal: a tier past EJ_TIER_DATA is "current season"); its raids
--- the list does not hold yet join it, after its raids. The world bosses'
--- entry is skipped. The journal's selected tier is
--- shared with its window, so it is put back. Returns how many joined, and
--- whether the journal answered.
-local function AddJournalSeasonRaids()
-    if not (EJ_GetNumTiers and EJ_SelectTier and EJ_GetCurrentTier and EJ_GetInstanceByIndex
-            and EJ_GetInstanceInfo and LE_EXPANSION_LEVEL_CURRENT) then return 0 end
-    local tier = LE_EXPANSION_LEVEL_CURRENT + 2
-    if EJ_GetNumTiers() < tier then return 0 end
-    local known, lastRaid = {}, 0
-    for i, z in ipairs(TALENT_REMINDER_ZONES) do
-        if z.instanceID then known[z.instanceID] = true end
-        if z.type == "raid" then lastRaid = i end
-    end
-    -- The world bosses' entry carries the expansion's name (its tier's, both
-    -- localized): the live client shows it with difficulties, so the name
-    -- is what tells it apart (owner 2026-12-07: "remove the Midnight section").
-    local worldBosses = EJ_GetTierInfo and EJ_GetTierInfo(tier - 1)
-    local saved = EJ_GetCurrentTier()
-    EJ_SelectTier(tier)
-    local found, i = {}, 1
-    while true do
-        local journalID = EJ_GetInstanceByIndex(i, true)
-        if not journalID then break end
-        local name, _, _, _, _, _, _, _, showsDifficulty, instanceID = EJ_GetInstanceInfo(journalID)
-        if name and name ~= worldBosses and showsDifficulty and instanceID and instanceID ~= 0
-            and not known[instanceID] then
-            known[instanceID] = true
-            found[#found + 1] = { name = name, type = "raid", instanceID = instanceID }
-        end
-        i = i + 1
-    end
-    if saved and saved ~= EJ_GetCurrentTier() then EJ_SelectTier(saved) end
-    for n, z in ipairs(found) do
-        table.insert(TALENT_REMINDER_ZONES, lastRaid + n, z)
-        ZONE_ACTS[z.name] = { raid = true }
-    end
-    if #found > 0 then SEASON_ACTS.raid = true end
-    return #found, i > 1
-end
--- Joined on demand (ns.RaidBosses: a raid you are in that the list does not
--- name, or the options' raid lists), never at load: nothing reads the journal
--- until then. Asked again until the journal has answered.
-local journalJoined
-local function JoinSeasonRaids()
-    if journalJoined then return end
-    local ok, _, answered = pcall(AddJournalSeasonRaids)
-    journalJoined = ok and answered or nil
-end
-
 -- A reminder's zones as saved: the list, or the single zone of an older version.
 local function SavedZones(r)
     local zns = r.zoneNames
@@ -204,17 +145,16 @@ local function SavedZones(r)
     return r.zoneName and { r.zoneName } or nil
 end
 
-local TRActs = { JoinSeasonRaids = JoinSeasonRaids }
+local TRActs = {}
 
--- An activity key as it reads now: Raid (Mythic) / Raid (Non-Mythic) are Raid.
-function TRActs.Canon(k)
-    if k == "raidm" or k == "raidn" then return "raid" end
-    return k
-end
--- Whether a set holds an activity, its old Raid keys reading as Raid.
+-- Test builds saved this season's raid as one "raid" key on retail: it reads
+-- as both of the raid's activities, and an edit writes it as both.
 local function SetHas(set, act)
-    if set[act] == true then return true end
-    return act == "raid" and (set.raidm == true or set.raidn == true)
+    return set[act] == true or (set.raid == true and (act == "raidm" or act == "raidn"))
+end
+local function SplitRaid(set)
+    if set.raid and not EllesmereUI.IS_FOREVER then set.raid, set.raidm, set.raidn = nil, true, true end
+    return set
 end
 
 -- Whether a reminder names an activity.
@@ -261,10 +201,7 @@ end
 -- through its zones takes them as activities now, its zones no longer on the
 -- list staying in zoneNames.
 function TRActs.Edit(r)
-    if type(r.acts) == "table" then
-        ns.LoadoutRules.MigrateActSet(r.acts)
-        return r.acts
-    end
+    if type(r.acts) == "table" then return SplitRaid(r.acts) end
     local acts, legacy = {}, {}
     for _, zn in ipairs(SavedZones(r) or {}) do
         local za = ZONE_ACTS[zn]
@@ -284,10 +221,7 @@ end
 -- its old choice takes that choice over keys (the checklist's activities),
 -- less the reminder's own activities.
 function TRActs.EditNotNeeded(r, keys)
-    if type(r.notNeededActs) == "table" then
-        ns.LoadoutRules.MigrateActSet(r.notNeededActs)
-        return r.notNeededActs
-    end
+    if type(r.notNeededActs) == "table" then return SplitRaid(r.notNeededActs) end
     local nn = {}
     for _, k in ipairs(keys) do
         if TRActs.NotNeededHas(r, k) and not TRActs.Has(r, k) then nn[k] = true end

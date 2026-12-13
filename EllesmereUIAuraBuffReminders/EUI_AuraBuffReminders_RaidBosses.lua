@@ -1,8 +1,8 @@
 if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_ClientGate.lua)
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_RaidBosses.lua  --  Loadout Manager raid bosses
---  Per-boss raid loadouts (owner 2026-12-03): this season's raids (the Talent
---  Reminders zone list), their bosses from the Encounter Journal, which of
+--  Per-boss raid loadouts (owner 2026-12-03): this season's raids (SEASON_RAIDS
+--  below), their bosses from the Encounter Journal, which of
 --  them are dead (the instance lock, the saved lockout and kills seen this
 --  session) and the picker that offers the loadouts the bosses still alive
 --  need. The engine (EUI_AuraBuffReminders_Loadouts.lua) decides when to ask;
@@ -19,33 +19,73 @@ local RAID_MYTHIC, RAID_FINDER = 16, 17
 -------------------------------------------------------------------------------
 --  Season raids
 -------------------------------------------------------------------------------
--- The Encounter Journal's raids of this season the list does not name join it
--- the first time a raid is asked about (EllesmereUIABR_TalentReminders.lua).
-local function JoinJournalRaids()
-    local join = ns.TRActs and ns.TRActs.JoinSeasonRaids
-    if join then join() end
+-- SEASON UPDATE: this season's raids (the journal's order, client 12.1.7
+-- JournalTierXInstance). The Loadout Manager's own list: Talent Reminders keeps
+-- its own raid. The Encounter Journal's Current Season raids it does not name
+-- join it the first time a raid is asked about; these stand in until then.
+local SEASON_RAIDS = {
+    { name = "The Tidebound Grotto", id = 2987 },
+    { name = "The Venomous Abyss", id = 3004 },
+    { name = "The Unbinding of Kith'ix", id = 3095 },
+}
+
+local function Listed(instanceID)
+    for _, raid in ipairs(SEASON_RAIDS) do
+        if raid.id == instanceID then return true end
+    end
+    return false
 end
 
--- { { id = instance ID, name }, ... } in the zone list's order.
+-- The season's raids from the Encounter Journal (owner 2026-12-07): the
+-- Current Season tier is the one after the last expansion's (Blizzard_
+-- EncounterJournal: a tier past EJ_TIER_DATA is "current season"); its raids
+-- the list does not hold yet join it. The journal's selected tier is shared
+-- with its window, so it is put back. Returns whether the journal answered.
+local function AddJournalRaids()
+    if not (EJ_GetNumTiers and EJ_SelectTier and EJ_GetCurrentTier and EJ_GetInstanceByIndex
+            and EJ_GetInstanceInfo and LE_EXPANSION_LEVEL_CURRENT) then return false end
+    local tier = LE_EXPANSION_LEVEL_CURRENT + 2
+    if EJ_GetNumTiers() < tier then return false end
+    -- The world bosses' entry carries the expansion's name (its tier's, both
+    -- localized): the live client shows it with difficulties, so the name
+    -- is what tells it apart (owner 2026-12-07: "remove the Midnight section").
+    local worldBosses = EJ_GetTierInfo and EJ_GetTierInfo(tier - 1)
+    local saved = EJ_GetCurrentTier()
+    EJ_SelectTier(tier)
+    local i = 1
+    while true do
+        local journalID = EJ_GetInstanceByIndex(i, true)
+        if not journalID then break end
+        local name, _, _, _, _, _, _, _, showsDifficulty, instanceID = EJ_GetInstanceInfo(journalID)
+        if name and name ~= worldBosses and showsDifficulty and instanceID and instanceID ~= 0
+            and not Listed(instanceID) then
+            SEASON_RAIDS[#SEASON_RAIDS + 1] = { name = name, id = instanceID }
+        end
+        i = i + 1
+    end
+    if saved and saved ~= EJ_GetCurrentTier() then EJ_SelectTier(saved) end
+    return i > 1
+end
+-- On demand only, asked again until the journal has answered.
+local journalJoined
+local function JoinJournalRaids()
+    if journalJoined then return end
+    local ok, answered = pcall(AddJournalRaids)
+    journalJoined = ok and answered or nil
+end
+
+-- { { id = instance ID, name }, ... } in the list's order.
 function RB.SeasonRaids()
     JoinJournalRaids()
     local list = {}
-    for _, z in ipairs(_G._EABR_TALENT_REMINDER_ZONES or NO_ENTRIES) do
-        if z.type == "raid" and z.instanceID then
-            local name = GetRealZoneText(z.instanceID)
-            if not name or name == "" then name = z.name end
-            list[#list + 1] = { id = z.instanceID, name = name }
-        end
+    for i, raid in ipairs(SEASON_RAIDS) do
+        local name = GetRealZoneText(raid.id)
+        if not name or name == "" then name = raid.name end
+        list[i] = { id = raid.id, name = name }
     end
     return list
 end
 
-local function Listed(instanceID)
-    for _, z in ipairs(_G._EABR_TALENT_REMINDER_ZONES or NO_ENTRIES) do
-        if z.type == "raid" and z.instanceID == instanceID then return true end
-    end
-    return false
-end
 function RB.IsSeasonRaid(instanceID)
     if not instanceID then return false end
     if Listed(instanceID) then return true end

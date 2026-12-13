@@ -51,6 +51,7 @@ local GENERAL_DEFAULTS = {
     askBeforeSwap = false, -- a Yes / No prompt before every automatic swap (the Auto-Swap dropdown)
     gearFollowsTalents = false, -- a talent loadout becoming active equips its linked gear set (retail)
     runesFollowTalents = false, -- ...and puts its saved Omnium Folio runes back (retail)
+    saveButton = false, -- the talent screen's Save / Update Loadout button (retail)
 }
 
 -- The Auto-Swap dropdown is a view over three of them: { gearEnabled,
@@ -65,7 +66,8 @@ local SWAP_MODES = {
 -- The activities a loadout applies to (owner 2026-11-17). Every place is one
 -- activity at most (ActivityFor); a place that is none swaps nothing.
 -- Retail: each of the season's Mythic+ dungeons on Mythic and in keys
--- ("d:<instanceID>"), this season's raids on every difficulty ("raid"; each
+-- ("d:<instanceID>"), this season's raids on every difficulty ("raid"; its
+-- Mythic and Non-Mythic picks from before, "raidm" / "raidn", go first; each
 -- of their bosses is "rb:<instanceID>:<encounterID>", owner 2026-12-03), every
 -- other raid, each arena ("a:<instanceID>") and battleground ("b:<instanceID>") of
 -- the Talent Reminders zone list, Timewalking, Delves and the open world. A
@@ -75,6 +77,7 @@ local SWAP_MODES = {
 -- Labels are the tab's English text; L() translates them.
 local ACTIVITY_LABELS = {
     raidold = "Old Raids",
+    raidm = "Raid (Mythic)", raidn = "Raid (Non-Mythic)",
     tw = "Timewalking", delve = "Delves", pvp = "Battlegrounds",
     world = "Open World", dungeon = "Dungeons", riding = "Riding",
     -- Retail: the season's raids; WoW Forever: every raid.
@@ -458,6 +461,8 @@ end
 local function ActivityLabel(key)
     local id = type(key) == "string" and key:match("^[dab]:(%d+)$")
     if id then return InstanceName(tonumber(id)) end
+    local place, specID = Rules.SpecPlace(key)
+    if place then return ActivityLabel(place) .. " (" .. SpecName(specID) .. ")" end
     local raidID, encounterID = Rules.ParseBossAct(key)
     if raidID then
         return (not IS_FOREVER and RB.BossName(raidID, encounterID)) or EllesmereUI.Lf("Boss %d", encounterID)
@@ -1043,34 +1048,28 @@ local MPLUS_DIFFICULTIES = { [8] = true, [23] = true }         -- Keystone, Myth
 local TIMEWALKING_DIFFICULTIES = { [24] = true, [33] = true } -- TW dungeon, TW raid
 local DELVE_DIFFICULTIES = { [208] = true }                    -- Delves
 
--- This season's raids, by instance ID: the Talent Reminders zone list, the
--- one place the season's raids are named (its SEASON UPDATE tag, and the
--- Encounter Journal's Current Season tier, read once one is asked for). Read on
--- every call: the journal's raids can join after the first one.
-local function SeasonRaid(instanceID)
-    return RB.IsSeasonRaid(instanceID)
-end
-
--- The arenas ("arena") and battlegrounds ("pvp") of the same list: each one's
--- instance ID, and the IDs another queue plays it under (alsoIDs), to its own.
--- A map the list does not hold keeps its own ID (no loadout can name it).
-local pvpMapOf
-local function PvpMap(kind, instanceID)
-    if not pvpMapOf then
-        pvpMapOf = { arena = {}, pvp = {} }
+-- The Talent Reminders zone list's place of a kind ("arena", "pvp", "raid"):
+-- its instance ID, by that ID and the ones another queue plays it under
+-- (alsoIDs); nil for one the list does not hold.
+local RAID_MYTHIC = 16
+local listedOf
+local function ListedZone(kind, instanceID)
+    if not listedOf then
+        listedOf = { arena = {}, pvp = {}, raid = {} }
         for _, z in ipairs(_G._EABR_TALENT_REMINDER_ZONES or NO_ENTRIES) do
-            local byID = pvpMapOf[z.type]
+            local byID = listedOf[z.type]
             if byID and z.instanceID then
                 byID[z.instanceID] = z.instanceID
                 for _, id in ipairs(z.alsoIDs or NO_ENTRIES) do byID[id] = z.instanceID end
             end
         end
     end
-    return pvpMapOf[kind][instanceID] or instanceID
+    return listedOf[kind][instanceID]
 end
 
--- The activity a place is, or nil for none.
-local function ActivityFor(ctx)
+-- The activity a place is, or nil for none. forReminders: as Talent Reminders
+-- name a raid, Mythic and below it apart, by their own list (no journal read).
+local function ActivityFor(ctx, forReminders)
     if not ctx.inInstance then return "world" end
     local diff, kind = ctx.difficultyID, ctx.instanceType
     if IS_FOREVER then
@@ -1087,11 +1086,14 @@ local function ActivityFor(ctx)
     end
     if kind == "raid" then
         if not ctx.instanceID then return nil end
-        if SeasonRaid(ctx.instanceID) then return "raid" end
-        return "raidold"
+        if forReminders then
+            if not ListedZone("raid", ctx.instanceID) then return "raidold" end
+            return diff == RAID_MYTHIC and "raidm" or "raidn"
+        end
+        return RB.IsSeasonRaid(ctx.instanceID) and "raid" or "raidold"
     end
     if (kind == "arena" or kind == "pvp") and ctx.instanceID then
-        return (kind == "arena" and "a:" or "b:") .. PvpMap(kind, ctx.instanceID)
+        return (kind == "arena" and "a:" or "b:") .. (ListedZone(kind, ctx.instanceID) or ctx.instanceID)
     end
     return nil
 end
@@ -1128,20 +1130,25 @@ function Switch.PlaceOf(key)
 end
 -- The loadout that applies to an activity: the current bucket's, or on WoW
 -- Forever the shared bucket's where the spec group holds none. Retail: the
--- place's saved loadout, in any spec, else its category's default (the
--- Mythic+ default: this season's dungeons only); bucket is not read.
-local function LoadoutFor(act, bucket)
+-- saved loadout your spec's own pick, the place's (in any spec) or its
+-- category's default names (Rules.PlaceKeys; the Mythic+ default: this
+-- season's dungeons only). difficultyID: a raid's, for its Mythic pick.
+local function LoadoutFor(act, difficultyID)
     if not act then return nil end
     if not IS_FOREVER then
-        return (Rules.PlaceLookup(act, Rules.FallbackKey(act, function(id)
+        local def = Rules.FallbackKey(act, function(id)
             for _, d in ipairs(API.SeasonDungeons()) do
                 if d.id == id then return true end
             end
             return false
-        end), Switch.PlaceOf))
+        end)
+        for _, key in ipairs(Rules.PlaceKeys(act, GetCurrentSpecID(), difficultyID == RAID_MYTHIC, def)) do
+            local lo = Switch.PlaceOf(key)
+            if lo then return lo end
+        end
+        return nil
     end
-    bucket = bucket or BucketKey()
-    return HeldIn(bucket, act) or HeldIn(SHARED_BUCKET, act)
+    return HeldIn(BucketKey(), act) or HeldIn(SHARED_BUCKET, act)
 end
 -- WoW Forever: the other spec group's loadout that brings its talents to an
 -- activity (entering switches to that group). Asked only where LoadoutFor
@@ -1159,7 +1166,7 @@ end
 -- boss pick, the picked one (so a re-check or Gear Follows Talents keeps it).
 local function PlaceLoadoutFor(ctx, act)
     if act == "raid" and raidPick and raidPick.instanceID == ctx.instanceID then return raidPick.lo end
-    return LoadoutFor(act)
+    return LoadoutFor(act, ctx.difficultyID)
 end
 
 local function GetAssignedSetForContext(ctx)
@@ -2015,8 +2022,8 @@ end
 
 -- The loadouts these bosses of a raid call for (Rules.GroupChoices): each
 -- boss's saved loadout, else the raid's Default, in any spec.
-function Switch.BossChoices(instanceID, bosses)
-    local raidLo = LoadoutFor("raid")
+function Switch.BossChoices(instanceID, bosses, difficultyID)
+    local raidLo = LoadoutFor("raid", difficultyID)
     return Rules.GroupChoices(bosses, function(b)
         return Switch.PlaceOf(Rules.BossAct(instanceID, b.encounterID)) or raidLo
     end)
@@ -2044,7 +2051,8 @@ local function RaidBossCheck(ctx)
     if raidPick and raidPick.instanceID == instanceID then return false end
     if not HasBossLoadouts(instanceID) then return false end
     local killed, inRun = RB.Killed(instanceID, ctx.difficultyID)
-    local choices = Switch.BossChoices(instanceID, Rules.AliveBosses(RB.Bosses(instanceID), killed, inRun))
+    local choices = Switch.BossChoices(instanceID, Rules.AliveBosses(RB.Bosses(instanceID), killed, inRun),
+        ctx.difficultyID)
     local path = Rules.BossPath(choices)
     if path == "none" then
         -- The journal not read yet: the raid's own loadout, as without bosses.
@@ -2218,7 +2226,7 @@ CheckAndSwap = function(gearOnly, confirmed)
     end
     if Switch.tracing then
         local act = ActivityFor(ctx)
-        local held = act and LoadoutFor(act)
+        local held = act and LoadoutFor(act, ctx.difficultyID)
         Switch.Trace(true, ("check: %s, type %s, difficulty %s, id %s -> activity %s; loadout %s (talent %s, gear %s); applies: talent %s, gear %s; ask %s"):format(
             tostring(ctx.name), tostring(ctx.instanceType), tostring(ctx.difficultyID), tostring(ctx.instanceID),
             tostring(act), held and "found" or "none", tostring(held and held.talent and held.talent.name),
@@ -3122,8 +3130,7 @@ function API.SeasonRaids() return IS_FOREVER and NO_ENTRIES or RB.SeasonRaids() 
 function API.RaidBosses(instanceID) return IS_FOREVER and NO_ENTRIES or RB.Bosses(instanceID) end
 function API.BossAct(instanceID, encounterID) return Rules.BossAct(instanceID, encounterID) end
 
--- The activity of where you are (nil for none), Talent Reminders' read of a
--- place too: one context read per frame (GetTime() is fixed within a frame).
+-- The activity of where you are (nil for none) as Talent Reminders name it: one context read per frame (GetTime() is fixed within a frame).
 local pageCtx, pageCtxStamp = {}, nil
 function API.Activity()
     local now = GetTime()
@@ -3131,7 +3138,7 @@ function API.Activity()
         pageCtxStamp = now
         ReadContext(pageCtx)
     end
-    return (not pageCtx.inInstance or pageCtx.instanceID) and ActivityFor(pageCtx) or nil
+    return (not pageCtx.inInstance or pageCtx.instanceID) and ActivityFor(pageCtx, true) or nil
 end
 
 -- An edit is new intent: an automatic swap in flight ends, and a Riding
@@ -3148,10 +3155,10 @@ function API.AddLoadout(gear, talent, acts)
     if ok then Edited() end
     return ok, why, key
 end
--- The default a place falls back to (retail; a raid boss: the season
--- raids' "raid").
+-- The default a place falls back to (retail; a raid boss, and a raid's Mythic
+-- or Non-Mythic pick: the season raids' "raid").
 function API.DefaultKeyOf(act)
-    if Rules.ParseBossAct(act) then return "raid" end
+    if act == "raidm" or act == "raidn" or Rules.ParseBossAct(act) then return "raid" end
     return Rules.DefaultKeyOf(act)
 end
 function API.DeleteLoadout(key, index)
@@ -3272,12 +3279,18 @@ function API.SetGearFollowsTalents(value)
     RequestRefresh()
 end
 
+-- The talent screen's button: built, hooked and watched only once this is on.
+function API.SetSaveButton(value)
+    SetGen("saveButton", value and true or false)
+    if API._OnEnabled then API._OnEnabled() end
+end
+
 -- The master switch also decides which events are registered: route through here.
 function API.SetEnabled(value)
     CancelRequests()
     SetGen("enabled", value and true or false)
     if value then
-        Switch.Prepare(true)
+        API._MigrateSaved(true)
     else
         Switch.pending, Switch.landing, Switch.migrating = nil, nil, nil
         HideSpecChangeWarning()
@@ -3429,27 +3442,6 @@ function API._MigrateSaved(loaded)
     if late and AutomationLive() then QueueAutoCheck() end
 end
 
--- The old data this character still has, brought over while the Loadout
--- Manager is on: at login, or as it is switched on (loaded: the talent lists
--- are in by then).
-function Switch.Prepare(loaded)
-    -- Raid (Mythic) and Raid (Non-Mythic) are one Raid activity now (owner
-    -- 2026-12-03): each bucket's loadouts move over (running it again changes
-    -- nothing); a Non-Mythic loadout that lost out to a Mythic one is named.
-    local store = not IS_FOREVER and Store(false)
-    if type(store) == "table" then
-        for _, list in pairs(store) do
-            if type(list) == "table" then
-                for _, lo in ipairs(Rules.MigrateRaidActs(list)) do
-                    local name = lo.gear or TalentDisplayName(lo.talent) or "?"
-                    Print(EllesmereUI.Lf("Your Raid (Non-Mythic) loadout %s was dropped: your Raid (Mythic) loadout now covers the raid on every difficulty.", Bad(name)))
-                end
-            end
-        end
-    end
-    API._MigrateSaved(loaded)
-end
-
 -- At login, once the roster can be read: both Auto-Swap channels off (the old
 -- checkbox dropdown allowed it) swapped nothing, and the dropdown has no such
 -- choice, so it becomes the Loadout Manager off with both channels back,
@@ -3462,7 +3454,7 @@ local function Init()
     end
     -- Switched off, nothing runs: no migration, no events, no button.
     if not Gen("enabled") then return end
-    Switch.Prepare()
+    API._MigrateSaved()
     if API._OnEnabled then API._OnEnabled() end
     NoteActiveLoadout()
     UpdateRequestEvents()

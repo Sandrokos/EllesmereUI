@@ -93,11 +93,27 @@ local function PlaceRow(parent, y, act, label, opts)
     nameFS:SetText(label)
     local maxW = row:GetWidth() - x - SIDE_PAD - PICK_W - 16
     if maxW > 0 and nameFS:GetStringWidth() > maxW then nameFS:SetWidth(maxW) end
+    -- The picks other specs keep here from the old per-spec loadouts.
+    local others = SL.OtherPicks(act)
+    if #others > 0 then
+        local parts = {}
+        for i, p in ipairs(others) do
+            parts[i] = (p.specID and LM.SpecName(p.specID) .. ": " or "") .. tostring(p.lo.name)
+        end
+        nameFS:SetPoint("LEFT", row, "LEFT", x, 7)
+        local otherFS = Text(row, 11, 0.5, 0.5, 0.5, 1)
+        otherFS:SetPoint("LEFT", row, "LEFT", x, -9)
+        otherFS:SetText(table.concat(parts, ", "))
+        if maxW > 0 and otherFS:GetStringWidth() > maxW then
+            otherFS:SetWidth(maxW)
+            otherFS:SetWordWrap(false)
+        end
+    end
 
     -- The picker's choices.
     local values, order, icons = { _noLoc = true }, {}, {}
     if defKey then
-        local d = SL.Get(SL.Place(defKey))
+        local d = SL.Get(SL.PlaceFor(defKey))
         values[DEFAULT] = EllesmereUI.Lf("Default (%s)", d and d.name or EllesmereUI.L("None"))
         order[1] = DEFAULT
     else
@@ -131,7 +147,7 @@ local function PlaceRow(parent, y, act, label, opts)
     end }
 
     local function Cur()
-        local id = SL.Place(act)
+        local id = SL.PlaceFor(act)
         if id then return "lo:" .. id end
         return defKey and DEFAULT or NONE
     end
@@ -142,13 +158,17 @@ local function PlaceRow(parent, y, act, label, opts)
                 SL.SetPlace(act, nil)
             else
                 local id = tonumber(tostring(v):match("^lo:(%d+)$"))
-                if id then SL.SetPlace(act, id) end
+                -- The same pick again leaves the other specs' alone.
+                if id and id ~= SL.PlaceFor(act) then SL.SetPlace(act, id) end
             end
         end)
     PP.Size(dd, PICK_W, 28)
     PP.Point(dd, "RIGHT", row, "RIGHT", -SIDE_PAD, 0)
     dd._ttText = isDefault and "The loadout for every place here without its own pick."
         or "The loadout that loads here. Default uses the Default row's."
+    if #others > 0 then
+        dd._ttText = "Your spec's loadout here. The specs in grey keep their own until you pick one here: it then counts for every spec."
+    end
     local ddIcon = dd:CreateTexture(nil, "OVERLAY")
     ddIcon:SetSize(16, 16)
     ddIcon:SetPoint("LEFT", dd, "LEFT", 10, 0)
@@ -157,7 +177,7 @@ local function PlaceRow(parent, y, act, label, opts)
     -- The pick as the button shows it: the loadout with its icon, else
     -- grey "Default: <loadout>" (or None). Read again on every repaint.
     local function Paint()
-        local own = SL.Get(SL.Place(act))
+        local own = SL.Get(SL.PlaceFor(act))
         local icon = own and LoadoutIcon(own, Choices())
         ddIcon:SetShown(icon ~= nil)
         if icon then ddIcon:SetTexture(icon) end
@@ -165,7 +185,7 @@ local function PlaceRow(parent, y, act, label, opts)
         if own then
             ddLbl:SetText(tostring(own.name))
         elseif defKey then
-            local d = SL.Get(SL.Place(defKey))
+            local d = SL.Get(SL.PlaceFor(defKey))
             ddLbl:SetText(DIM .. EllesmereUI.Lf("Default: %s", d and d.name or EllesmereUI.L("None")) .. "|r")
         else
             ddLbl:SetText(DIM .. EllesmereUI.L("None") .. "|r")
@@ -190,6 +210,8 @@ local function CategoryActs(category)
         for _, raid in ipairs(LM.SeasonRaids()) do
             for _, b in ipairs(LM.RaidBosses(raid.id)) do acts[#acts + 1] = LM.BossAct(raid.id, b.encounterID) end
         end
+        acts[#acts + 1] = "raidm"
+        acts[#acts + 1] = "raidn"
         acts[#acts + 1] = "raidold"
     elseif category == "pvp" then
         for _, m in ipairs(LM.PvpMaps("arena")) do acts[#acts + 1] = "a:" .. m.id end
@@ -346,6 +368,10 @@ function ns._BuildLoadoutCategory(parent, y)
     elseif category == "raids" then
         Section("RAIDS")
         Row(EllesmereUI.L("Default") .. " " .. DIM .. "(" .. Label("raid") .. ")|r", "raid", true)
+        -- Picks from before All Raids: shown while there is one.
+        for _, act in ipairs({ "raidm", "raidn" }) do
+            if LM.Saved.PlaceCount({ act }) > 0 then Row(Label(act), act) end
+        end
         local raids, counts, bossesOf = LM.SeasonRaids(), {}, {}
         for _, raid in ipairs(raids) do
             bossesOf[raid.id] = LM.RaidBosses(raid.id)

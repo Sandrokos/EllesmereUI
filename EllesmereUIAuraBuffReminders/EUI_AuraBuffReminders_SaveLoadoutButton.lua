@@ -2,7 +2,8 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 if EllesmereUI and EllesmereUI.IS_FOREVER then return end -- WoW Forever: no saved talent loadouts
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_SaveLoadoutButton.lua  --  Save / Update Loadout
---  The talent screen's button (Loadout Manager, owner 2026-12-09): it saves
+--  The talent screen's button (Loadout Manager, owner 2026-12-09; its own
+--  setting, Save Loadout Button, off until switched on): it saves
 --  the selected talents, the runes on now and what you wear as a saved
 --  loadout, or updates the loadout(s) on those talents from what you have on.
 --    no loadout on the talents  -> "Save Loadout": a name prompt, then a new
@@ -23,6 +24,7 @@ if not (LM and SL and R) then return end
 local function Print(msg, kind) LM.Say(msg, kind) end
 
 local FAILURES = {
+    off = "Turn on Enable Loadout Manager first (/elm).",
     combat = "Cannot save gear in combat.",
     noloadout = "No talent loadout selected.",
     starter = "The Starter Build cannot be saved as a loadout.",
@@ -238,6 +240,7 @@ end
 -- them saves one; one updates it; several open a menu to choose (owner; /elm
 -- save has no button, so the menu opens at the cursor).
 function LM.PromptSaveLoadout(owner)
+    if not LM.DB().enabled then return Fail("off") end
     local configID, specID = ActiveConfig()
     if not configID then return Fail(specID) end
     if InCombatLockdown() then return Fail("combat") end
@@ -271,11 +274,14 @@ end
 -------------------------------------------------------------------------------
 --  The talent panel's button, in the bottom bar between the search box and
 --  Apply Changes (owner 2026-12-07). Nothing is built, hooked or registered
---  until the Loadout Manager is on (LM._OnEnabled, from the engine); switched
---  off again, the button hides and its events go. It reads "Update Loadout" once a saved loadout uses the selected talents.
+--  until the Loadout Manager and Save Loadout Button are on (LM._OnEnabled, from
+--  the engine); either switched off again, the button hides and its events go. It reads "Update Loadout" once a saved loadout uses the selected talents.
 -------------------------------------------------------------------------------
 local button, buttonLabel
-local function Enabled() return LM.DB().enabled and true or false end
+local function Enabled()
+    local db = LM.DB()
+    return db.enabled and db.saveButton and true or false
+end
 -- What can change the selected talents, their loadouts or a set while the
 -- panel shows.
 local WATCH_EVENTS = { "TRAIT_CONFIG_LIST_UPDATED", "TRAIT_CONFIG_UPDATED", "ACTIVE_COMBAT_CONFIG_CHANGED",
@@ -349,9 +355,9 @@ local function CreateButton()
     talents:HookScript("OnHide", function() watcher:UnregisterAllEvents() end)
 end
 
--- The Loadout Manager was switched on or off (or is on at login): the button
--- and its events follow. Blizzard's talent screen loads on demand; its load is
--- waited for only while the manager is on.
+-- The Loadout Manager or the button's setting was switched on or off (or is on
+-- at login): the button and its events follow. Blizzard's talent screen loads on demand; its load is
+-- waited for only while both are on.
 local loader = CreateFrame("Frame")
 function LM._OnEnabled()
     local on = Enabled()

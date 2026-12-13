@@ -122,7 +122,7 @@ local GROUPS = {
 }
 local GROUP_BY_ALL = {}
 for _, g in ipairs(GROUPS) do GROUP_BY_ALL[g.all] = g end
-local RAID_KEYS = { "raid", "raidold" }
+local RAID_KEYS = { "raidm", "raidn", "raidold" }
 local OTHER_KEYS = { "tw", "delve", "world" }
 
 -- A loadout's gear and talents ("M+ Gear + AoE Build"); a missing set or
@@ -390,7 +390,9 @@ ns.CardText, ns.SpecIcon = CardText, SpecIcon
 --  activity another loadout of your spec holds can change between opens.
 -------------------------------------------------------------------------------
 local ACTIVITY_TIPS = {
-    raid    = "This season's raids on every difficulty, every boss included.",
+    raidm   = "This season's raid on Mythic.",
+    raidn   = "This season's raid on Normal, Heroic and Raid Finder.",
+    raidold = "Every other raid, on any difficulty.",
     tw      = "Timewalking dungeons and raids.",
     world   = "Applies when you leave an instance.",
     riding  = "Gear only. Worn while mounted in the open world.",
@@ -502,10 +504,8 @@ local function BuildActivityChecklist(parent, w, level, spec)
             for _, e in ipairs(g.list()) do items[#items + 1] = Item(g.prefix .. e.id, e.name) end
         end
         Group(GROUPS[1], "Mythic+ Dungeons", spec.mplusTip or "On Mythic and in keys. Normal and Heroic runs swap nothing.")
-        -- Raids: All Raids only. Old Raids left the list (owner 2026-12-07); a
-        -- loadout that holds it keeps it.
         items[#items + 1] = { isHeader = true, label = "Raids" }
-        items[#items + 1] = Item("raid", LM.ActivityLabel("raid"))
+        for _, key in ipairs(RAID_KEYS) do items[#items + 1] = Item(key, LM.ActivityLabel(key)) end
         Group(GROUPS[2], "Arenas")
         Group(GROUPS[3], "Battlegrounds")
         items[#items + 1] = { isHeader = true, label = "Other" }
@@ -951,7 +951,7 @@ do
             local fs = Text(row, 13, 0, nil, 0.5, 0.5, 0.5, 1)
             fs:ClearAllPoints()
             fs:SetPoint("CENTER")
-            fs:SetText(EllesmereUI.L("No loadouts yet. Add one, or use Save Loadout on the talent screen."))
+            fs:SetText(EllesmereUI.L("No loadouts yet. Press + Add Loadout to make one."))
             return y - ROW_H
         end
 
@@ -1103,7 +1103,11 @@ local function BuildGeneralRows(parent, y, forIndex)
           getValue = function() return DB().runesFollowTalents and true or false end,
           setValue = function(v) LM.SetRunesFollowTalents(v) end,
           disabled = NotEnabled, disabledTooltip = "Loadout Manager" },
-        EllesmereUI.BlankRowCfg()
+        { type = "toggle", text = "Save Loadout Button",
+          tooltip = "Show a button on the talent screen that saves what you have on as a loadout, or updates it.",
+          getValue = function() return DB().saveButton and true or false end,
+          setValue = function(v) LM.SetSaveButton(v) end,
+          disabled = NotEnabled, disabledTooltip = "Loadout Manager" }
     ); y = y - h
     if not forIndex then
         tourAnchors.gearFollows, tourAnchors.runesFollow = gearRow._rightRegion, runesRow._leftRegion

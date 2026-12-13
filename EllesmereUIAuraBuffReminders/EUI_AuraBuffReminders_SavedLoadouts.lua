@@ -9,7 +9,8 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 --  This character's own data, in the roster (EllesmereUI.CharData; reading
 --  never creates a field):
 --    savedLoadouts = { nextID, migrated, list = { [id] = lo } }
---    places        = { [act] = id }
+--    places        = { [act] = id, ["<act>@<specID>"] = id } (the second: a
+--                    spec's own pick from the old per-spec loadouts)
 --  The old per-spec "loadouts", "talentGear" and "talentRunes" fields stay
 --  in place, unused after the migration (a rollback still finds them).
 --
@@ -261,19 +262,47 @@ function SL.Place(act)
     return nil
 end
 
--- Place act picks loadout id; nil (or an id that is gone) picks nothing.
+-- The id place act picks for the spec you are in: its own pick, else the place's.
+function SL.PlaceFor(act)
+    if IS_FOREVER or act == nil then return end
+    local specID = ns.Loadouts.GetCurrentSpecID()
+    return specID and SL.Place(R.SpecKey(act, specID)) or SL.Place(act)
+end
+
+-- The picks of place act PlaceFor leaves out, { specID, lo } by spec ID: other
+-- specs' own, and the place's where your spec has its own.
+function SL.OtherPicks(act)
+    local out = {}
+    local places = not IS_FOREVER and Places(false)
+    if not places then return out end
+    local current = ns.Loadouts.GetCurrentSpecID()
+    for key in pairs(places) do
+        local place, specID = R.SpecPlace(key)
+        local lo = place == act and specID ~= current and SL.Get(SL.Place(key))
+        if lo then out[#out + 1] = { specID = specID, lo = lo } end
+    end
+    local shared = current and SL.Place(R.SpecKey(act, current)) and SL.Get(SL.Place(act))
+    if shared then out[#out + 1] = { specID = shared.specID, lo = shared } end
+    table.sort(out, function(a, b) return (a.specID or 0) < (b.specID or 0) end)
+    return out
+end
+
+-- Place act picks loadout id for every spec (specs' own picks there go); nil
+-- (or an id that is gone) picks nothing.
 function SL.SetPlace(act, id)
     if IS_FOREVER or act == nil then return end
     if id ~= nil and not SL.Get(id) then id = nil end
-    if id == nil then
-        local places = Places(false)
-        if not places or places[act] == nil then return end
-        places[act] = nil
-    else
-        local places = Places(true)
-        if not places then return end
-        places[act] = id
+    local places = Places(id ~= nil)
+    if not places then return end
+    local changed = places[act] ~= id
+    places[act] = id
+    for key in pairs(places) do
+        if R.SpecPlace(key) == act then
+            places[key] = nil
+            changed = true
+        end
     end
+    if not changed then return end
     Edited()
 end
 
@@ -296,7 +325,7 @@ function SL.PlaceCount(acts)
     if type(acts) ~= "table" then return n end
     for k, v in pairs(acts) do
         local act = (type(k) == "number" and type(v) ~= "boolean") and v or k
-        if SL.Place(act) then n = n + 1 end
+        if SL.PlaceFor(act) or #SL.OtherPicks(act) > 0 then n = n + 1 end
     end
     return n
 end
@@ -338,8 +367,8 @@ end
 -- -----------------------------------------------------------------------------
 
 -- Makes saved loadouts from the old data: the per-spec place loadouts, the
--- talent gear links and the talent runes (Rules.MigrateToSaved). currentSpec
--- wins a place two specs held; specOrder is the spec IDs in order;
+-- talent gear links and the talent runes (Rules.MigrateToSaved). currentSpec's
+-- pick is the place's where several specs held one (the others keep theirs); specOrder is the spec IDs in order;
 -- nameOf(configID) / specOf(configID) read a talent loadout's name and spec
 -- (nil when unknown); talentGear / talentRunes are the old links and runes of
 -- the talent loadouts that still exist. Runs once (savedLoadouts.migrated) and

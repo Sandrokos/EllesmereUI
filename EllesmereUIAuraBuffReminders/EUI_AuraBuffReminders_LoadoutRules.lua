@@ -153,45 +153,6 @@ function R.BossPath(choices)
     return "picker"
 end
 
--- Raid (Mythic) and Raid (Non-Mythic) became one Raid activity (owner
--- 2026-12-03). In one bucket's list of loadouts: the raidm holder takes raid
--- (else the raidn holder); the other loses raidn and goes once it holds
--- nothing. Returns the loadouts that lost raidn to another (empty when none).
--- Running it again changes nothing.
-function R.MigrateRaidActs(list)
-    local mythic, normal
-    for i = 1, #list do
-        local acts = list[i].acts
-        if type(acts) == "table" then
-            if acts.raidm then mythic = list[i] end
-            if acts.raidn then normal = list[i] end
-        end
-    end
-    local dropped = {}
-    local winner = mythic or normal
-    if not winner then return dropped end
-    winner.acts.raidm, winner.acts.raidn = nil, nil
-    winner.acts.raid = true
-    if normal and normal ~= winner then
-        normal.acts.raidn = nil
-        dropped[#dropped + 1] = normal
-        if not next(normal.acts) then
-            for i = #list, 1, -1 do
-                if list[i] == normal then table.remove(list, i) end
-            end
-        end
-    end
-    return dropped
-end
-
--- The same for a Talent Reminders activities set; true when it changed.
-function R.MigrateActSet(set)
-    if type(set) ~= "table" or not (set.raidm or set.raidn) then return false end
-    set.raidm, set.raidn = nil, nil
-    set.raid = true
-    return true
-end
-
 -- Omnium Folio runes. saved: { [nodeID] = entryID }. nodes: { [nodeID] =
 -- { purchased, active = entryID, entries = { [entryID] = true }, posX, posY } }.
 -- The selections that put saved runes back: a node still bought, still
@@ -370,9 +331,13 @@ end
 -- The saved loadouts the old data holds. o = { buckets (per-spec lists of
 -- { gear, talent, acts }), talentGear, talentRunes, current (the spec now
 -- active), specOrder, nameOf(configID), specOf(configID) }. One loadout per
--- distinct (talents, gear) pair, however many buckets hold it; a place held
--- by two specs goes to the current spec, else the first in spec order; a
--- talent link no loadout uses becomes a loadout of its own. Returns
+-- distinct (talents, gear) pair, however many buckets hold it. A place's pick
+-- is for every spec where its talents name the spec that held it: the current
+-- spec's, else the first in spec order. Every other pick stays its own spec's
+-- (R.SpecKey), so no spec gains or loses one: another spec's, a gear-only one
+-- and the open world's (nothing asks there before its gear would go on). Raid
+-- (Mythic) and Raid (Non-Mythic) stay apart unless one loadout holds both: All
+-- Raids ("raid"). A talent link no loadout uses becomes a loadout of its own. Returns
 -- { list = { [id] = lo }, places = { [act] = id }, nextID }.
 function R.MigrateToSaved(o)
     local list, places, byKey, taken = {}, {}, {}, {}
@@ -421,11 +386,13 @@ function R.MigrateToSaved(o)
     end)
     for i = 1, #rest do keys[#keys + 1] = rest[i] end
 
-    local placeBucket = {}
+    local picks = {} -- per bucket, in order: { key, spec, acts = { [act] = lo } }
     local onConfig = {}
     for _, key in ipairs(keys) do
         local bucket = buckets[key]
         if type(bucket) == "table" then
+            local held = {}
+            picks[#picks + 1] = { key = key, spec = tonumber(key), acts = held }
             for i = 1, #bucket do
                 local item = bucket[i]
                 local talent = type(item) == "table" and type(item.talent) == "table" and item.talent or nil
@@ -448,15 +415,32 @@ function R.MigrateToSaved(o)
                         byKey[pairKey] = lo
                     end
                     if type(item.acts) == "table" then
-                        for act in pairs(item.acts) do
-                            local holder = placeBucket[act]
-                            if holder == nil or (key == o.current and holder ~= o.current) then
-                                places[act] = lo.id
-                                placeBucket[act] = key
-                            end
-                        end
+                        for act in pairs(item.acts) do held[act] = lo end
                     end
                 end
+            end
+            if held.raidm and held.raidm == held.raidn then
+                held.raid, held.raidm, held.raidn = held.raidm, nil, nil
+            end
+        end
+    end
+
+    -- The bucket whose picks are every spec's, by place; a raid's keys go together.
+    local function Family(act) return (act == "raidm" or act == "raidn") and "raid" or act end
+    local function ForAll(p, act, lo) return not p.spec or (act ~= "world" and lo.specID == p.spec) end
+    local winner = {}
+    for _, p in ipairs(picks) do
+        for act, lo in pairs(p.acts) do
+            local family = Family(act)
+            if ForAll(p, act, lo) and (winner[family] == nil or p.key == o.current) then winner[family] = p end
+        end
+    end
+    for _, p in ipairs(picks) do
+        for act, lo in pairs(p.acts) do
+            if winner[Family(act)] == p and ForAll(p, act, lo) then
+                places[act] = lo.id
+            elseif p.spec then
+                places[R.SpecKey(act, p.spec)] = lo.id
             end
         end
     end
@@ -520,16 +504,27 @@ function R.FollowLoadoutID(by, ids)
     return ids[1]
 end
 
--- The loadout a place holds, else its category Default: lo, "place" |
--- "default", or nil. loadoutOf(key) maps a place key to its loadout.
-function R.PlaceLookup(act, defaultKey, loadoutOf)
-    local lo = loadoutOf(act)
-    if lo then return lo, "place" end
-    if defaultKey then
-        lo = loadoutOf(defaultKey)
-        if lo then return lo, "default" end
+-- A spec's own pick for a place: the old per-spec loadouts' picks that another
+-- spec's pick (or no pick for every spec) stands beside. Its key is
+-- "<act>@<specID>"; SpecPlace reads it back (nil for a plain place).
+function R.SpecKey(act, specID) return act .. "@" .. specID end
+function R.SpecPlace(key)
+    local act, specID = tostring(key):match("^(.+)@(%d+)$")
+    return act, tonumber(specID)
+end
+
+-- The keys that can hold a place's pick for specID (nil: not known yet), the
+-- first that does wins: the spec's own, the place's, its category Default. A
+-- season raid ("raid") asks its Mythic or Non-Mythic pick before All Raids.
+function R.PlaceKeys(act, specID, mythic, defaultKey)
+    local base = act == "raid" and { mythic and "raidm" or "raidn", "raid" } or { act }
+    local keys = {}
+    if specID then
+        for _, key in ipairs(base) do keys[#keys + 1] = R.SpecKey(key, specID) end
     end
-    return nil
+    for _, key in ipairs(base) do keys[#keys + 1] = key end
+    keys[#keys + 1] = defaultKey
+    return keys
 end
 
 -- What entering a place does with its loadout: "none", "spec" (another
@@ -596,13 +591,13 @@ function R.PageTourSteps(forever)
         { section = "general", anchor = "runesFollow",
           text = "Runes Follow Talents does the same for the Omnium Folio runes saved with those talents.\nSwitch always brings a loadout's gear and runes, even with both off." },
         { section = "loadouts", anchor = "add",
-          text = "Add a loadout here. A loadout is a name, talents, runes and a gear set. The talent screen's Save Loadout button makes one too." },
+          text = "Add a loadout here. A loadout is a name, talents, runes and a gear set. The Save Loadout Button setting puts a button for this on the talent screen." },
         { section = "loadouts", anchor = "gearColumn",
           text = "Gear sets are made in Blizzard's Equipment Manager (character screen). This column shows the gear set each loadout uses." },
         { section = "loadouts", anchor = "switch",
           text = "Switch changes to this loadout: its spec, talents, runes and gear." },
         { section = "loadouts", anchor = "menu",
-          text = "The ... menu has Edit, Update from what I have on, Rename and Delete. The talent screen has a Save / Update Loadout button too." },
+          text = "The ... menu has Edit, Update from what I have on, Rename and Delete." },
         { section = "activities", anchor = "filter",
           text = "Show limits the list to one spec's loadouts, or all of them." },
         { section = "activities", anchor = "table",
