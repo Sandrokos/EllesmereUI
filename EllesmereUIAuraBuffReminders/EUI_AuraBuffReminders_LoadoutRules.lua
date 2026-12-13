@@ -638,8 +638,8 @@ function R.SetupSteps(forever, s)
     end
     return {
         { key = "enable", done = s.enabled and true or false, tourStep = 1 },
-        { key = "saveLoadout", done = s.saved and true or false, tourStep = 2 },
-        { key = "places", done = s.placed and true or false, tourStep = 7 },
+        { key = "saveLoadout", done = s.saved and true or false, tourStep = 4 },
+        { key = "places", done = s.placed and true or false, tourStep = 9 },
     }
 end
 
@@ -658,6 +658,10 @@ function R.PageTourSteps(forever)
     return {
         { section = "general", anchor = "enable",
           text = "Turn Loadout Manager on here. Auto-Swap decides whether it swaps on its own or asks you first." },
+        { section = "general", anchor = "gearFollows",
+          text = "Gear Follows Talents is off until you turn it on. With it on, changing talents or spec yourself also equips the gear set saved with those talents." },
+        { section = "general", anchor = "runesFollow",
+          text = "Runes Follow Talents does the same for the Omnium Folio runes saved with those talents.\nSwitch always brings a loadout's gear and runes, even with both off." },
         { section = "loadouts", anchor = "add",
           text = "Add a loadout here. A loadout is a name, talents, runes and a gear set. The talent screen's Save Loadout button makes one too." },
         { section = "loadouts", anchor = "gearColumn",

@@ -36,7 +36,7 @@ local cardOpen = {}
 local Sections = { open = { general = false, loadouts = true, activities = false } }
 ns.LoadoutSections = Sections
 -- The frames the tour points at, filled by each build of the page: enable
--- (the GENERAL switch), add, gearColumn, switch, menu, filter, table
+-- (the GENERAL switch), gearFollows, runesFollow (retail), add, gearColumn, switch, menu, filter, table
 -- (retail), addRow, cards (WoW Forever), and "section:<key>" for each
 -- section card's header.
 local tourAnchors = {}
@@ -1113,8 +1113,9 @@ end
 
 -- GENERAL's rows (Enable sits in the header): what swaps on its own (timing
 -- on the cog), how a swap is announced, and what follows talents (retail).
--- Greyed while the Loadout Manager is off.
-local function BuildGeneralRows(parent, y)
+-- Greyed while the Loadout Manager is off. forIndex: built for the search
+-- index, off the page, so the tour keeps the page's own controls.
+local function BuildGeneralRows(parent, y, forIndex)
     local W = EllesmereUI.Widgets
     local _
     local swapRow, h = W:DualRow(parent, y,
@@ -1167,14 +1168,15 @@ local function BuildGeneralRows(parent, y)
     end
     -- Retail: a talent loadout's saved loadout brings its gear set and runes
     -- when the talents become active outside the manager.
-    _, h = W:DualRow(parent, y, warning,
+    local gearRow, runesRow
+    gearRow, h = W:DualRow(parent, y, warning,
         { type = "toggle", text = "Gear Follows Talents",
           tooltip = "Equip a talent loadout's linked gear set when it becomes active.",
           getValue = function() return DB().gearFollowsTalents and true or false end,
           setValue = function(v) LM.SetGearFollowsTalents(v) Refresh() end,
           disabled = NotEnabled, disabledTooltip = "Loadout Manager" }
     ); y = y - h
-    _, h = W:DualRow(parent, y,
+    runesRow, h = W:DualRow(parent, y,
         { type = "toggle", text = "Runes Follow Talents",
           tooltip = "Put a talent loadout's saved Omnium Folio runes back when it becomes active.",
           getValue = function() return DB().runesFollowTalents and true or false end,
@@ -1182,6 +1184,9 @@ local function BuildGeneralRows(parent, y)
           disabled = NotEnabled, disabledTooltip = "Loadout Manager" },
         EllesmereUI.BlankRowCfg()
     ); y = y - h
+    if not forIndex then
+        tourAnchors.gearFollows, tourAnchors.runesFollow = gearRow._rightRegion, runesRow._leftRegion
+    end
     return y
 end
 
@@ -1197,7 +1202,7 @@ local function IndexGeneral(parent, y)
           getValue = function() return DB().enabled end,
           setValue = function(v) LM.SetEnabled(v) Refresh(true) end },
         EllesmereUI.BlankRowCfg()); y = y - h
-    return BuildGeneralRows(parent, y)
+    return BuildGeneralRows(parent, y, true)
 end
 
 -- The Enable switch in GENERAL's header (the toggle a "toggle" row builds),
