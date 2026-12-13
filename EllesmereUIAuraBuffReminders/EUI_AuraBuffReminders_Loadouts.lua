@@ -246,12 +246,41 @@ local ownSwitch = nil
 local Switch = { pending = nil }
 -- /elm trace: a chat line per step of a Switch (owner 2026-12-07, to find
 -- where a spec change's talent load stops). request: a talent request (only a
--- Switch pick's lines show) or true.
+-- Switch pick's lines show) or true. /elm trace copy: the last of them, and
+-- the game events heard between them, in a window to copy (this session's).
 Switch.tracing = false
+Switch.traceLog, Switch.TRACE_LINES = {}, 500
 function Switch.Trace(request, msg)
     if not Switch.tracing then return end
     if type(request) == "table" and not request.manual then return end
     print("|cff0cd29fELM trace|r " .. tostring(msg))
+    Rules.TraceAdd(Switch.traceLog, GetTime(), msg, Switch.TRACE_LINES)
+end
+-- A game event, to the copy only: chat would drown in them.
+function Switch.TraceEvent(event, ...)
+    local parts = { "    " .. event }
+    for i = 1, math.min(select("#", ...), 4) do
+        local v = select(i, ...)
+        if issecretvalue(v) then v = "(secret)" elseif type(v) == "table" then v = "(table)" end
+        parts[#parts + 1] = tostring(v)
+    end
+    Rules.TraceAdd(Switch.traceLog, GetTime(), table.concat(parts, "  "), Switch.TRACE_LINES)
+end
+function Switch.CopyTrace()
+    if InCombatLockdown() then
+        EllesmereUI.PrintError(EllesmereUI.L("Cannot open this during combat."))
+        return
+    end
+    local text = Rules.TraceText(Switch.traceLog)
+    if not text then
+        EllesmereUI.PrintError(EllesmereUI.L("Nothing traced yet. Type /elm trace, switch loadouts, then /elm trace copy."))
+        return
+    end
+    local version, build = GetBuildInfo()
+    local addon = C_AddOns.GetAddOnMetadata("EllesmereUI", "Version")
+    EllesmereUI:ShowCopyPopup(EllesmereUI.L("Loadout Manager Trace"), EllesmereUI.L("Press Ctrl+C to copy"),
+        ("Loadout Manager trace, EllesmereUI %s, WoW %s (%s)\n%s"):format(tostring(addon), tostring(version),
+            tostring(build), text), { keep = "loadoutTrace" })
 end
 local function GetCurrentSpecID()
     if IS_FOREVER then
@@ -2812,6 +2841,7 @@ end
 for i = 1, #TALENT_CATALOG_EVENTS do EVENT_HANDLERS[TALENT_CATALOG_EVENTS[i]] = OnTalentCatalog end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
+    if Switch.tracing then Switch.TraceEvent(event, ...) end
     local handler = EVENT_HANDLERS[event]
     if handler then handler(event, ...) end
 end)
@@ -2986,9 +3016,10 @@ SlashCmdList.EUILOADOUTMANAGER = function(msg)
     local command = Rules.SlashCommand(msg)
     if not IS_FOREVER and command == "trace" then
         Switch.tracing = not Switch.tracing
-        print("|cff0cd29fELM trace|r " .. (Switch.tracing and "on" or "off"))
+        print("|cff0cd29fELM trace|r " .. (Switch.tracing and "on" or "off") .. " (/elm trace copy: copy it)")
         return
     end
+    if not IS_FOREVER and command == "trace copy" then return Switch.CopyTrace() end
     if not IS_FOREVER and command == "save" and API.PromptSaveLoadout then
         API.PromptSaveLoadout()
         return

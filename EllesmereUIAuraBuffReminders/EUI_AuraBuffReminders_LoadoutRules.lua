@@ -423,18 +423,43 @@ function R.IsDelve(kind, delveDifficulty, inProgress)
     return kind == "scenario" and delveDifficulty and true or false
 end
 
--- What /elm was asked: "trace", "save", "tour", "preview raid", "preview swap",
+-- What /elm was asked: "trace", "trace copy", "save", "tour", "preview raid", "preview swap",
 -- "preview help" (preview with no known target) or "open" (the tab).
 function R.SlashCommand(msg)
     local words = {}
     for w in tostring(msg or ""):lower():gmatch("%S+") do words[#words + 1] = w end
     local first = words[1]
+    if first == "trace" and words[2] == "copy" then return "trace copy" end
     if first == "trace" or first == "save" or first == "tour" then return first end
     if first == "preview" then
         if words[2] == "raid" or words[2] == "swap" then return "preview " .. words[2] end
         return "preview help"
     end
     return "open"
+end
+
+-- The trace kept for /elm trace copy: adds a line heard at now (seconds),
+-- colour codes dropped. The same line again only counts up; past max lines
+-- the oldest goes.
+function R.TraceAdd(log, now, line, max)
+    line = tostring(line):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local last = log[#log]
+    if last and last.line == line then
+        last.count, last.upTo = last.count + 1, now
+        return
+    end
+    if #log >= max then table.remove(log, 1) end
+    log[#log + 1] = { at = now, line = line, count = 1 }
+end
+-- The trace as text, timed from its first line; nil when it is empty.
+function R.TraceText(log)
+    if #log == 0 then return nil end
+    local start, out = log[1].at, {}
+    for i, e in ipairs(log) do
+        out[i] = ("+%.3f  %s"):format(e.at - start, e.line)
+            .. (e.count > 1 and ("  (x%d, last +%.3f)"):format(e.count, e.upTo - start) or "")
+    end
+    return table.concat(out, "\n")
 end
 
 -------------------------------------------------------------------------------
