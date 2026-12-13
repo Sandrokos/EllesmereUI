@@ -225,17 +225,14 @@ function Place()
 end
 
 -- After the step's section is open and the page built: its control scrolled
--- into view, the box on it. A page still building (no anchors yet) gets a
--- few more frames.
-local function ShowStep(token, tries)
+-- into view, the box on it. A page still building (no anchors yet) shows it
+-- once it is built (MaybeStart).
+local function ShowStep(token)
     if T.token ~= token or not T.running then return end
     if not Ready() then return end
     local step = T.steps[T.index]
     local a = Anchor(step)
-    if not a and tries > 0 then
-        C_Timer.After(0.05, function() ShowStep(token, tries - 1) end)
-        return
-    end
+    T.awaitBuild = not a or nil
     Place()
     if a then ScrollTo(a) end
 end
@@ -249,7 +246,7 @@ function Tour.Go(i)
     T.token = T.token + 1
     ns.LoadoutSections.Open(T.steps[i].section)
     local token = T.token
-    C_Timer.After(0, function() ShowStep(token, 3) end)
+    C_Timer.After(0, function() ShowStep(token) end)
 end
 
 local events = CreateFrame("Frame")
@@ -308,7 +305,10 @@ end
 -- otherwise a pending /elm tour, or the first-time start.
 function Tour.MaybeStart()
     if EllesmereUI._prebuilding or not Ready() then return end
-    if T.running then return Place() end
+    if T.running then
+        if T.awaitBuild then return ShowStep(T.token) end
+        return Place()
+    end
     if T.stale then
         T.stale = nil
         if not ns.Loadouts.DB().enabled then return EllesmereUI:RefreshPage(true) end

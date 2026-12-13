@@ -28,8 +28,6 @@ local ANY = "any" -- gear-only loadouts' group
 local pageFilter = "all"
 local pageCategory = "dungeons"
 local CATEGORIES = { "dungeons", "raids", "pvp", "other" }
--- The raids whose bosses could not be read yet: one retry per raid a session.
-local bossRetry = {}
 -- The season raids folded shut, by instance ID (missing = open), for the session.
 local raidFolded = {}
 local Rules = ns.LoadoutRules
@@ -392,12 +390,6 @@ function ns._BuildLoadoutCategory(parent, y)
             local open = RaidHeader(raid)
             if #bosses == 0 then
                 if open then Note(EllesmereUI.L("The bosses have not loaded yet.")) end
-                if not bossRetry[raid.id] then
-                    bossRetry[raid.id] = true
-                    C_Timer.After(1, function()
-                        if parent:IsVisible() then Refresh(true) end
-                    end)
-                end
             end
             if open then
                 for _, b in ipairs(bosses) do Row(b.name, LM.BossAct(raid.id, b.encounterID), false, true) end

@@ -316,10 +316,11 @@ function R.SwitchStep(o)
 end
 
 -- A player cast event while Switch waits on its spec change: "track" (the
--- first cast to start is the spec change's), "drop" (the spec change's cast
--- failed, or a cast failed before any started: SetSpecialization refused)
--- or "none".
+-- spec change's cast started), "drop" (it failed, or failed before starting)
+-- or "none". specCast: whether the game calls the spell a spec change; nil
+-- where it cannot be told, and the first cast to start is taken for it.
 function R.SwitchCastStep(o)
+    if o.specCast == false then return "none" end
     if o.event == "UNIT_SPELLCAST_START" then
         return o.pendingGUID == nil and "track" or "none"
     end
@@ -341,23 +342,37 @@ function R.RequestChannelOn(o)
     return o.channelOn and true or false
 end
 
--- Whether the UI-aware load returned having done nothing: the call went
--- through, no commit cast started or failed, and the spec's selected loadout
--- did not move to the target (after a spec change the talent panel can still
--- hold the old spec's list, trace 2026-12-07). The load then goes direct.
-function R.LoadNeedsFallback(o)
-    if not o.ok or o.casting or o.commitFailed then return false end
-    return o.selected ~= o.target
+-- What the game answered to a talent load: "sent" (its events end it),
+-- "done" (nothing to change: it is on, and no event comes) or "failed".
+function R.LoadOutcome(o)
+    if not o.ok or o.commitFailed or o.result == o.error then return "failed" end
+    if o.result ~= nil and o.result == o.noChange then return "done" end
+    return "sent"
+end
+
+-- A talent load that was accepted, with no cast of its own seen: after a spec
+-- change the game can take it and never do it (trace 2026-12-07). Each later
+-- talent event sends it again: "send", "wait", or "fail" once sent max times.
+function R.LoadResend(o)
+    if not o.event or o.cast or o.busy or o.matches then return "wait" end
+    return o.sends < o.max and "send" or "fail"
+end
+
+-- A gear swap being verified: "done" (worn, or the game says it worked and
+-- its last items are landing), "report" (the game says it did not) or "wait".
+function R.SwapVerdict(o)
+    if o.equipped then return "done" end
+    if not o.finished then return "wait" end
+    return o.result and "done" or "report"
 end
 
 -- Switch's load once the spec has changed: "load" when the new spec lists
--- the loadout and has settled (its own last loadout applied: a load sent
--- before then is accepted and never happens, trace 2026-12-07), or once its
--- deadline passed (the load then says what is wrong); "wait" until then;
--- "drop" once the spec moved on.
+-- the loadout and no commit is running, or when the list is in without it
+-- (the load then says what is wrong); "wait" until then; "drop" once the
+-- spec moved on.
 function R.SwitchLoadStep(o)
     if o.specChanged then return "drop" end
-    if (o.listed and o.settled) or o.expired then return "load" end
+    if o.settled and (o.listed or o.listLoaded) then return "load" end
     return "wait"
 end
 
@@ -381,13 +396,6 @@ end
 -- only its gear (and runes) follow.
 function R.PickAlreadySelected(o)
     return o.targetConfigID ~= nil and o.selectedConfigID == o.targetConfigID
-end
-
--- A talent swap waiting on availability also wakes once on a timer: its
--- events (movement, a cast's end, resting) may never fire while you stand
--- still. woken: its one timer is spent, so only events wake it now.
-function R.WaitWakesOnTimer(kind, reason, woken)
-    return kind == "talent" and reason == "availability" and not woken
 end
 
 -- The old data can become saved loadouts: the specs (a count) and your spec

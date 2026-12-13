@@ -241,9 +241,9 @@ local ownSwitch = nil
 -- Retail: Switch.pending, the spec change the tab's Switch started to reach a talent loadout
 -- of another spec ({ specID, configID, fromSpecID, castGUID, placeGear,
 -- placeRunes }), until that
--- spec lands, another spec lands, its cast fails or SWITCH_TIMEOUT passes
--- (owner 2026-12-07).
-local Switch = { pending = nil, TIMEOUT = 20 } -- the spec change cast is 5 seconds
+-- spec lands, another spec lands, its cast fails, combat starts before its
+-- cast does, or the place changes (owner 2026-12-07).
+local Switch = { pending = nil }
 -- /elm trace: a chat line per step of a Switch (owner 2026-12-07, to find
 -- where a spec change's talent load stops). request: a talent request (only a
 -- Switch pick's lines show) or true.
@@ -725,17 +725,8 @@ local function DeferRequest(request, message, combat, waitReason, quiet)
     end
     request.waitReason = combat and "combat" or waitReason or "availability"
     if combat then CombatQueue.Defer(request.kind, RESUME_AFTER_COMBAT[request.kind]) end
-    -- One timed wake per request, not a chain: standing still after a load that
-    -- failed or a commit still running fires none of the wait's events. Past
-    -- it only events wake the swap, and the panel does not stay up for them.
-    if Rules.WaitWakesOnTimer(request.kind, request.waitReason, request.timerWoke) then
-        request.timerWoke = true
-        C_Timer.After(1.0, function()
-            if requests[request.kind] == request and request.waitReason == "availability" then ScheduleRequest(request) end
-        end)
-    elseif request.kind == "talent" and request.waitReason == "availability" then
-        HideSpecChangeWarning("talents")
-    end
+    -- Only events wake the swap: the panel does not stay up for them.
+    if request.kind == "talent" and request.waitReason == "availability" then HideSpecChangeWarning("talents") end
     -- One line per kind of wait. Combat lines can be muted (EllesmereUI.Print
     -- in raid combat) and quiet waits print nothing; neither may swallow a
     -- later wait's line.
@@ -791,7 +782,7 @@ TryEquipSet = function(request)
         Announce(EllesmereUI.Lf("Gear set %1$s has %2$d missing item(s), maybe in your bank. Equipping the rest.", Hi(name), numLost))
     end
     request.setID, request.setName = setID, name
-    request.verifying, request.swapFinished = true, nil
+    request.verifying, request.swapFinished, request.swapResult = true, nil, nil
     UpdateRequestEvents()
     local okCall, result = pcall(C_EquipmentSet.UseEquipmentSet, setID)
     if not RequestIsCurrent(request) then return end
@@ -1255,9 +1246,7 @@ end
 local function CompleteTalentRequest(request)
     if not RequestIsCurrent(request) then return end
     FinishRequest(request)
-    -- The native UI started this load and owns its completion/selection.
-    -- Loading it again here takes the no-change path and can leave a stale
-    -- menu selected. Do not start another operation after confirmation.
+    Switch.Select(request)
     RequestRefresh()
     -- The loadout is active: its linked gear follows when the place named
     -- none (Gear Follows Talents). The gear channel is free again by now.
@@ -1278,24 +1267,27 @@ CheckTalentCompletion = function(request, final)
         end
         return
     end
+    if not final and Switch.Resend(request) then return end
     local activeID = C_ClassTalents.GetActiveConfigID()
     if not activeID or HasStagedTalentChanges(activeID) == true then
         if final then FinishRequest(request) end
         return
     end
     local matches = ActiveTalentsMatch(request)
-    -- The UI command has no acceptance result. An unrelated active-config
-    -- update alone cannot prove it was accepted when node data is missing.
+    -- An unrelated active-config update alone cannot prove the load landed
+    -- when node data is missing.
     if matches == true then
         CompleteTalentRequest(request)
     elseif matches == nil and request.commitCastSucceeded and request.commitSignal
-        and C_ClassTalents.GetLastSelectedSavedConfigID(request.specID) == request.configID then
+        and (request.direct or C_ClassTalents.GetLastSelectedSavedConfigID(request.specID) == request.configID) then
         CompleteTalentRequest(request)
     elseif matches == false and request.commitCastSucceeded and request.updatedAfterCast then
         -- The commit went through and the active build updated since, yet it
         -- still differs: part of the loadout could not be applied.
+        if Switch.AfterPassing(request) then return end
         Announce(EllesmereUI.Lf("Talent loadout %s did not fully apply.", Bad(request.loadoutName)))
         FinishRequest(request)
+        Switch.Select(request)
     elseif final then
         FinishRequest(request)
     end
@@ -1375,6 +1367,9 @@ local function HoldTalentRequest(request, blocker, quiet)
     elseif blocker == "dead" then
         DeferRequest(request, EllesmereUI.L("You are dead."), false, "alive", true)
     elseif blocker == "edit" then
+        -- A spec change fires many events before talents open up: looking
+        -- again sends nothing, so it spends no try.
+        request.tries = request.tries - 1
         DeferRequest(request, EllesmereUI.L("Talents cannot be changed here yet."), false, nil, quiet)
     else
         -- A restriction: resume when it lifts. An automatic swap waits out the
@@ -1444,39 +1439,83 @@ local function TryActivateSpecGroup(request)
     ScheduleRequest(request, true)
 end
 
--- A talent load that failed waits and retries quietly once; failing again
--- says so (owner 2026-12-07). A Switch keeps its panel up until then.
+-- A talent load that failed says so and waits for the next event to retry.
 function Switch.LoadFailed(request, loadout)
     request.inFlight = nil
-    if not request.manual then HideSpecChangeWarning("talents") end
     request.reportGiveUp = true
-    DeferRequest(request, EllesmereUI.Lf("Could not load talent loadout %s.", Bad(loadout.name)), false, nil, not request.timerWoke)
+    DeferRequest(request, EllesmereUI.Lf("Could not load talent loadout %s.", Bad(loadout.name)))
 end
 
--- The UI-aware load can do nothing at all (after a spec change the talent
--- panel can still hold the old spec's list): a second on, with no cast or
--- commit seen and the selection unmoved, load the config directly and
--- select it, as the panel would have.
-function Switch.DirectLoad(request, loadout)
-    if requests.talent ~= request or not RequestIsCurrent(request) or not request.inFlight then return end
-    local okSel, selNow = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, loadout.specID)
-    if not Rules.LoadNeedsFallback({ ok = true, casting = request.casting or request.commitCastGUID or request.commitSignal,
-        commitFailed = request.commitFailed, selected = okSel and selNow or nil, target = loadout.configID }) then return end
-    if ActiveTalentsMatch(request) == true then return end
+-- Sends the load and reads the game's answer: Rules.LoadOutcome's. By the
+-- config itself: the by-name command goes through Blizzard's talent panel,
+-- which can refuse without a word or an event. Only leaving the Starter Build
+-- goes by name, as the panel also has to clear the Starter Build flag.
+function Switch.SendLoad(request)
+    request.sends = (request.sends or 0) + 1
+    request.talentEvent = nil
     request.callingLoad = true
-    local okDirect, result = pcall(C_ClassTalents.LoadConfig, loadout.configID, true)
-    request.callingLoad = nil
-    Switch.Trace(request, ("direct LoadConfig(%s) -> %s, result %s, casting %s"):format(
-        tostring(loadout.configID), tostring(okDirect), tostring(result), tostring(request.casting)))
-    if not RequestIsCurrent(request) then return end
-    local loadError = Enum.LoadConfigResult and Enum.LoadConfigResult.Error or 0
-    if not okDirect or result == loadError or request.commitFailed then
-        Switch.LoadFailed(request, loadout)
-        return
+    local okStarter, starter = pcall(C_ClassTalents.GetStarterBuildActive)
+    request.direct = not (okStarter and starter)
+    local ok, result
+    if request.direct then
+        ok, result = pcall(C_ClassTalents.LoadConfig, request.configID, true)
+    else
+        ok = pcall(C_ClassTalents.SwitchToLoadoutByName, request.loadoutName)
     end
-    pcall(C_ClassTalents.UpdateLastSelectedSavedConfigID, loadout.specID, loadout.configID)
-    if request.casting then ShowSpecChangeWarning("talents", TalentDisplayName(request.value)) end
+    request.callingLoad = nil
+    local results = Enum.LoadConfigResult
+    local outcome = Rules.LoadOutcome({ ok = ok, result = result, commitFailed = request.commitFailed,
+        error = results and results.Error or 0, noChange = results and results.NoChangesNecessary or 1 })
+    Switch.Trace(request, ("load %s (config %s, send %d, direct %s) -> %s, result %s, casting %s"):format(
+        tostring(request.loadoutName), tostring(request.configID), request.sends, tostring(request.direct),
+        outcome, tostring(result), tostring(request.casting)))
+    return outcome
+end
+-- A direct load leaves the selected loadout alone: moved once its talents
+-- are on, as the talent panel does (the game then tells the panel).
+function Switch.Select(request)
+    if not request.direct then return end
+    local ok, selected = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, request.specID)
+    if ok and selected == request.configID then return end
+    pcall(C_ClassTalents.UpdateLastSelectedSavedConfigID, request.specID, request.configID)
+end
+-- A talent event while a load is out: if its cast never started, the next
+-- check may send it again. The load's own events inside the call do not count.
+function Switch.NoteTalentEvent()
+    local request = requests.talent
+    if IS_FOREVER or not (request and request.inFlight) or request.callingLoad or request.commitCastGUID then return end
+    request.talentEvent = true
     ScheduleRequest(request, true)
+end
+-- Right after a spec change the cast that ended can be the spec's own last
+-- loadout landing, not the pick: the pick is sent once more. True when sent.
+function Switch.AfterPassing(request)
+    if not request.afterSpec then return false end
+    request.afterSpec = nil
+    request.supersededCastGUID = request.commitCastGUID
+    request.commitCastGUID, request.commitCastSucceeded, request.updatedAfterCast, request.commitSignal = nil, nil, nil, nil
+    local outcome = Switch.SendLoad(request)
+    if outcome == "failed" then Switch.LoadFailed(request, { name = request.loadoutName }) end
+    return outcome ~= "done"
+end
+-- Rules.LoadResend for a load in flight; true when it ended the request or
+-- sent the load again.
+function Switch.Resend(request)
+    if not request.talentEvent then return false end
+    local step = Rules.LoadResend({ event = true, cast = request.commitCastGUID or request.commitCastSucceeded,
+        busy = CommitCastRunning(), matches = ActiveTalentsMatch(request) == true,
+        sends = request.sends or 0, max = MAX_SWAP_RETRIES })
+    if step == "wait" then return false end
+    if step == "send" then
+        -- Refused here is not a failure: the first one may still be starting.
+        local outcome = Switch.SendLoad(request)
+        request.commitFailed = nil
+        if outcome == "done" then CompleteTalentRequest(request) end
+    else
+        Announce(EllesmereUI.Lf("Talent loadout %s did not load.", Bad(request.loadoutName)))
+        FinishRequest(request)
+    end
+    return true
 end
 
 TryLoadTalentLoadout = function(request)
@@ -1515,6 +1554,7 @@ TryLoadTalentLoadout = function(request)
         return
     end
     if CommitCastRunning() then
+        request.tries = request.tries - 1 -- nothing was sent: no try spent
         DeferRequest(request, EllesmereUI.L("Talent swap held: a talent change is in progress."), false, "availability")
         return
     end
@@ -1553,37 +1593,28 @@ TryLoadTalentLoadout = function(request)
         return
     end
 
-    -- Start through Blizzard's UI-aware command so it records the target
-    -- before the commit, including when the panel is closed or not loaded.
     -- LastSelected alone is not proof of the applied build.
     request.activeConfigID = C_ClassTalents.GetActiveConfigID()
     request.talentSelection = request.talentSelection or GetTalentSelection(loadout.configID)
     request.supersededCastGUID = lastTalentRequest and lastTalentRequest.commitCastGUID
     lastTalentRequest = request
-    request.callingLoad, request.inFlight = true, true
+    request.inFlight, request.sends = true, 0
     request.commitSignal, request.commitCastGUID, request.commitFailed = nil, nil, nil
     request.commitCastSucceeded, request.updatedAfterCast, request.casting = nil, nil, nil
     UpdateRequestEvents()
     managerLoad = { specID = loadout.specID, configID = loadout.configID, placeGear = request.placeGear,
         placeRunes = request.placeRunes }
-    local okLoad = pcall(C_ClassTalents.SwitchToLoadoutByName, loadout.name)
-    Switch.Trace(request, ("SwitchToLoadoutByName(%s) -> %s, commit failed %s, casting %s"):format(
-        tostring(loadout.name), tostring(okLoad), tostring(request.commitFailed), tostring(request.casting)))
-    -- Its cast can start a moment after it returns, and a load sent meanwhile
-    -- collides with it (LoadConfig Error, trace 2026-12-07). Only if nothing
-    -- has started a second on does the config load directly. One timer per
-    -- load: a load that does nothing fires no event to wait on.
-    if okLoad and not request.commitFailed then
-        C_Timer.After(1.0, function() Switch.DirectLoad(request, loadout) end)
-    end
-    -- This command has no load-result return. Confirm through native events
-    -- and applied-node evidence, never merely because the call returned.
-    request.callingLoad = nil
+    local outcome = Switch.SendLoad(request)
     if not RequestIsCurrent(request) then return end
-    if not okLoad or request.commitFailed then
+    if outcome == "failed" then
         Switch.LoadFailed(request, loadout)
         return
+    elseif outcome == "done" then
+        CompleteTalentRequest(request)
+        return
     end
+    -- Confirmed through the game's events and the applied nodes, never merely
+    -- because the load was accepted.
     if request.casting then ShowSpecChangeWarning("talents", TalentDisplayName(request.value)) end
     if request.reason then
         Announce(EllesmereUI.Lf("Loading talent loadout %1$s (%2$s).", Hi(loadout.name), request.reason))
@@ -2236,6 +2267,7 @@ local function HandlePossibleInstanceEntry()
     lastPlaceKey = place
     playerPickedPlace = nil -- a new place: the player's pick no longer holds
     managerLoad = nil
+    Switch.Drop("the place changed")
     Switch.missingWarned = nil -- a new visit warns again about a loadout's missing pieces
     lastSpecID = GetCurrentSpecID()
     ownSwitch = nil
@@ -2250,31 +2282,18 @@ local function HandlePossibleInstanceEntry()
     if place then QueueAutoCheck() end
 end
 
--- A gear swap ends once its set is worn or a swap has finished; a set that
--- is not worn by then gets a line naming what did not equip. The set can read
--- unworn for a moment after the swap finishes (its last items still landing,
--- which re-run this), so the verdict waits 1.5s from the swap's end.
+-- A gear swap ends once its set is worn or the swap's own event is in
+-- (Rules.SwapVerdict); one the game says did not go through gets a line
+-- naming what did not equip.
 VerifyEquippedSet = function(request)
     if not RequestIsCurrent(request) or not request.verifying then return end
     local wanted = request.setName
     local setID, _, isEquipped, numItems, numEquipped, numLost = GetSetInfoByName(wanted)
-    if not isEquipped then
-        if not request.swapFinished then return end
-        local left = request.swapFinished + 1.5 - GetTime()
-        if left > 0 then
-            if not request.settleTimer then
-                request.settleTimer = true
-                C_Timer.After(left, function()
-                    request.settleTimer = nil
-                    if RequestIsCurrent(request) and request.verifying then ScheduleRequest(request, true) end
-                end)
-            end
-            return
-        end
-    end
+    local verdict = Rules.SwapVerdict({ equipped = isEquipped, finished = request.swapFinished, result = request.swapResult })
+    if verdict == "wait" then return end
     request.verifying = nil
     FinishRequest(request)
-    if setID and not isEquipped then
+    if setID and verdict == "report" then
         local missing = (tonumber(numItems) or 0) - (tonumber(numEquipped) or 0)
         if missing <= 0 then
             Print(EllesmereUI.Lf("Gear set %s did not finish equipping.", Bad(wanted)))
@@ -2395,7 +2414,7 @@ local TALENT_CATALOG_EVENTS = {
     "TRAIT_CONFIG_UPDATED", "TRAIT_CONFIG_CREATED", "TRAIT_CONFIG_DELETED",
     "TRAIT_CONFIG_LIST_UPDATED", "ACTIVE_COMBAT_CONFIG_CHANGED", "SELECTED_LOADOUT_CHANGED",
 }
-local TALENT_REQUEST_EVENTS = { "CONFIG_COMMIT_FAILED", "PLAYER_TALENT_UPDATE", "TRAIT_NODE_CHANGED", "TRAIT_TREE_CHANGED" }
+local TALENT_REQUEST_EVENTS = { "PLAYER_TALENT_UPDATE", "TRAIT_NODE_CHANGED", "TRAIT_TREE_CHANGED" }
 -- WoW Forever: the events a spec group switch fires, also watched while
 -- automation is live (each stays on its own list above).
 local FOREVER_GROUP_EVENTS = IS_FOREVER and { PLAYER_TALENT_UPDATE = true, ACTIVE_COMBAT_CONFIG_CHANGED = true } or {}
@@ -2474,65 +2493,62 @@ function Switch.Applied(picked)
     -- one once its talents land, and send a second equip over this one.
     settleSpecID = picked.specID
 end
-function Switch.Load(specID, configID, placeGear, placeRunes)
+function Switch.Load(specID, configID, placeGear, placeRunes, afterSpec)
     Switch.landing = nil
     Switch.PlaceGear(placeGear)
     local stored = StoreTalentLoadout({ configID = configID, name = ConfigName(configID), specID = specID })
     local request = BeginRequest("talent", stored, EllesmereUI.L("your pick"))
     request.manual = true
-    request.placeGear, request.placeRunes = placeGear, placeRunes
+    request.placeGear, request.placeRunes, request.afterSpec = placeGear, placeRunes, afterSpec
     Switch.Trace(true, ("load %s (config %s, spec %s)"):format(tostring(stored.name), tostring(configID), tostring(specID)))
     TryLoadTalentLoadout(request)
 end
 
 -- A Switch pick whose spec has landed (Switch.landing) loads once the new
--- spec lists it and nothing is changing talents: the new spec's talent list
--- can lag its spec event, and the spec change goes on applying the spec's own
--- last loadout after it (a load sent meanwhile is accepted and never happens).
--- Waiting for that loadout to match the live build could hold the whole wait:
--- it often never matches exactly.
+-- spec lists it and no commit is running: the new spec's talent list can lag
+-- its spec event. The spec change can go on applying the spec's own last
+-- loadout past that, and nothing reports its end: a load lost to it is sent
+-- again on the talent events that follow (Switch.Resend).
 function Switch.LandCheck()
     Switch.landQueued = nil
     local picked = Switch.landing
-    if not (picked and picked.mayLoad) then return end
+    if not picked then return end
     if InCombatLockdown() then CombatQueue.Defer("talentSwitch", Switch.LandCheck) return end
     local listed = GetTalentLoadoutInfoByID(picked.configID) ~= nil
-    local settled = not (CommitCastRunning() or TalentLoadBlocker() or (ns.Folio and ns.Folio.applying))
+    local settled = not (CommitCastRunning() or (ns.Folio and ns.Folio.applying))
     local step = Rules.SwitchLoadStep({
-        listed = listed, settled = settled, expired = picked.expired,
+        listed = listed, settled = settled, listLoaded = picked.listLoaded,
         specChanged = GetCurrentSpecID() ~= picked.specID,
     })
-    Switch.Trace(true, ("wait for the new spec: listed %s, settled %s, expired %s -> %s"):format(
-        tostring(listed), tostring(settled), tostring(picked.expired), step))
+    Switch.Trace(true, ("wait for the new spec: listed %s, settled %s, list loaded %s -> %s"):format(
+        tostring(listed), tostring(settled), tostring(picked.listLoaded), step))
     if step == "load" then
-        Switch.Load(picked.specID, picked.configID, picked.placeGear, picked.placeRunes)
+        Switch.Load(picked.specID, picked.configID, picked.placeGear, picked.placeRunes, true)
     elseif step == "drop" then
         Switch.landing = nil
         UpdateRequestEvents()
         HideSpecChangeWarning("talents")
     end
 end
--- Its events (UpdateRequestEvents) look again next frame, once a frame.
+-- The spec landing and every event after it (UpdateRequestEvents) look
+-- again next frame, once a frame.
 function Switch.WakeLanding()
-    if Switch.landQueued or not (Switch.landing and Switch.landing.mayLoad) then return end
+    if Switch.landQueued or not Switch.landing then return end
     Switch.landQueued = true
     C_Timer.After(0, Switch.LandCheck)
 end
--- Two one-shot timers, no chain. The first look is 1s on (LoadoutLocker's
--- delay): nothing reports that a spec change is done applying its own
--- loadout. 10s after that the load runs anyway and says what is wrong.
 function Switch.Land(picked)
     Switch.landing = picked
-    C_Timer.After(1.0, function()
-        if Switch.landing ~= picked then return end
-        picked.mayLoad = true
-        Switch.LandCheck()
-    end)
-    C_Timer.After(11.0, function()
-        if Switch.landing ~= picked then return end
-        picked.expired = true
-        Switch.LandCheck()
-    end)
+    Switch.WakeLanding()
+end
+-- Ends a Switch still on its way to another spec: it never loads its pick on
+-- a later spec change.
+function Switch.Drop(why)
+    if not (Switch.pending or Switch.landing) then return end
+    Switch.Trace(true, "spec change dropped: " .. why)
+    Switch.pending, Switch.landing = nil, nil
+    UpdateRequestEvents()
+    HideSpecChangeWarning()
 end
 
 -- Registered for the player only. It also fires without a spec change
@@ -2612,9 +2628,12 @@ local function OnSpecChanged()
 end
 EVENT_HANDLERS.PLAYER_SPECIALIZATION_CHANGED = OnSpecChanged
 
--- Registered only while a talent load is in flight.
+-- Registered only while a talent load is in flight, or Switch's spec change
+-- is. A spec change whose cast has not started by now never will; one casting
+-- has its own failure event.
 EVENT_HANDLERS.PLAYER_REGEN_DISABLED = function()
     HideSpecChangeWarning()
+    if Switch.pending and not Switch.pending.castGUID then Switch.Drop("combat started before its cast") end
     local request = requests.talent
     if not (request and request.inFlight) or request.casting or request.callingLoad then return end
     if not request.commitCastGUID then
@@ -2631,6 +2650,7 @@ EVENT_HANDLERS.PLAYER_MOUNT_DISPLAY_CHANGED = OnMountChanged
 
 EVENT_HANDLERS.PLAYER_STOPPED_MOVING = function()
     ResumeRequests("availability")
+    Switch.NoteTalentEvent()
 end
 EVENT_HANDLERS.PLAYER_UPDATE_RESTING = EVENT_HANDLERS.PLAYER_STOPPED_MOVING
 -- A channel's end is its own event (a cast's is UNIT_SPELLCAST_STOP, below).
@@ -2656,13 +2676,30 @@ EVENT_HANDLERS.PLAYER_UNGHOST = EVENT_HANDLERS.PLAYER_ALIVE
 
 EVENT_HANDLERS.CONFIG_COMMIT_FAILED = function(_, configID)
     TalentCommitFailed(requests.talent, configID)
+    Switch.WakeLanding() -- a rune commit it waited on may be the one
+end
+-- The spells a talent or spec change brings are in: the last event of one.
+EVENT_HANDLERS.SPELLS_CHANGED = function()
+    Switch.WakeLanding()
+    Switch.NoteTalentEvent()
+    local request = requests.talent
+    if request and request.waitReason == "availability" then ScheduleRequest(request) end
+end
+-- The game's own word that a spec change did not happen.
+EVENT_HANDLERS.SPECIALIZATION_CHANGE_CAST_FAILED = function()
+    if not Switch.pending then return end
+    Switch.Drop("the game says its cast failed")
+    Print(EllesmereUI.L("Specialization change cancelled."))
 end
 
 local function OnTalentTreeEvent()
     local request = requests.talent
     if request and request.inFlight then ScheduleRequest(request, true) end
 end
-EVENT_HANDLERS.PLAYER_TALENT_UPDATE = OnTalentTreeEvent
+EVENT_HANDLERS.PLAYER_TALENT_UPDATE = function()
+    OnTalentTreeEvent()
+    Switch.NoteTalentEvent()
+end
 EVENT_HANDLERS.TRAIT_NODE_CHANGED = OnTalentTreeEvent
 EVENT_HANDLERS.TRAIT_TREE_CHANGED = OnTalentTreeEvent
 -- WoW Forever: a spec group switch (ours or yours) is a spec change. It also
@@ -2677,12 +2714,16 @@ end
 
 -- Player casts: the talent commit cast, and the end of any cast an
 -- availability wait (gear held by a cast) is waiting on.
--- The tab's spec change: its cast has no known spell ID, so it is the first
--- player cast to start once SetSpecialization was called (as WoW Forever's
--- group switch); its failure drops the pending switch.
-function Switch.CastEvent(event, unit, castGUID)
+-- The tab's spec change: the game says whether a spell is one; where it
+-- cannot, it is the first player cast to start once SetSpecialization was
+-- called. Its failure drops the pending switch.
+function Switch.CastEvent(event, unit, castGUID, spellID)
     if not Switch.pending or issecretvalue(unit) or issecretvalue(castGUID) or unit ~= "player" then return end
-    local step = Rules.SwitchCastStep({ event = event, castGUID = castGUID,
+    local specCast
+    if IsSpecializationActivateSpell and not issecretvalue(spellID) and spellID then
+        specCast = IsSpecializationActivateSpell(spellID) and true or false
+    end
+    local step = Rules.SwitchCastStep({ event = event, castGUID = castGUID, specCast = specCast,
         pendingGUID = Switch.pending.castGUID })
     if step ~= "none" then Switch.Trace(true, ("spec cast %s -> %s"):format(event, step)) end
     if step == "track" then
@@ -2690,17 +2731,18 @@ function Switch.CastEvent(event, unit, castGUID)
         ShowSpecChangeWarning("spec", EllesmereUI.Lf("%s, then %s", SpecName(Switch.pending.specID),
             ConfigName(Switch.pending.configID) or "?"))
     elseif step == "drop" then
-        Switch.pending = nil
-        UpdateRequestEvents()
-        HideSpecChangeWarning("spec")
+        Switch.Drop("its cast failed")
         Print(EllesmereUI.L("Specialization change cancelled."))
     end
 end
 
 local function OnCastEvent(event, unit, castGUID, spellID)
-    Switch.CastEvent(event, unit, castGUID)
+    Switch.CastEvent(event, unit, castGUID, spellID)
     TalentCastEvent(event, unit, castGUID, spellID)
-    if event == "UNIT_SPELLCAST_STOP" then ResumeRequests("availability") end
+    if event == "UNIT_SPELLCAST_STOP" then
+        ResumeRequests("availability")
+        Switch.NoteTalentEvent()
+    end
     -- A talent commit cast ended: the loadout it applied may be active now.
     if (event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_SUCCEEDED") and not issecretvalue(spellID)
         and spellID == Constants.TraitConsts.COMMIT_COMBAT_TRAIT_CONFIG_CHANGES_SPELL_ID then
@@ -2709,13 +2751,13 @@ local function OnCastEvent(event, unit, castGUID, spellID)
 end
 for i = 1, #TALENT_CAST_EVENTS do EVENT_HANDLERS[TALENT_CAST_EVENTS[i]] = OnCastEvent end
 
-EVENT_HANDLERS.EQUIPMENT_SWAP_FINISHED = function(_, _, setID)
+EVENT_HANDLERS.EQUIPMENT_SWAP_FINISHED = function(_, result, setID)
     local request = requests.gear
-    if not (request and request.verifying) or issecretvalue(setID) then return end
-    -- Any finished swap settles the verify: ours, or another set's that took
-    -- over (the check then reports what did not equip). Its time starts the
-    -- verdict's short wait (VerifyEquippedSet).
-    request.swapFinished = request.swapFinished or GetTime()
+    if not (request and request.verifying) or issecretvalue(setID) or issecretvalue(result) then return end
+    -- Any finished swap settles the verify: ours with the game's result, or
+    -- another set's that took over (the check reports what did not equip).
+    request.swapFinished = true
+    request.swapResult = result and (setID == nil or setID == request.setID) or false
     ScheduleRequest(request, true)
 end
 
@@ -2748,7 +2790,9 @@ local function OnTalentCatalog(event, configID)
         PruneTalentGear()
     end
     QueueLoadoutSettle()
+    if Switch.landing and event == "TRAIT_CONFIG_LIST_UPDATED" then Switch.landing.listLoaded = true end
     Switch.WakeLanding()
+    Switch.NoteTalentEvent()
     if Switch.migrating and event == "TRAIT_CONFIG_LIST_UPDATED" then API._MigrateSaved(true) end
     local request = requests.talent
     if request then
@@ -2832,7 +2876,13 @@ UpdateRequestEvents = function()
         local event = TALENT_REQUEST_EVENTS[i]
         SetEventState(event, inFlight or (FOREVER_GROUP_EVENTS[event] and specWatch))
     end
-    SetEventState("PLAYER_REGEN_DISABLED", inFlight)
+    SetEventState("PLAYER_REGEN_DISABLED", inFlight or Switch.pending)
+    SetEventState("CONFIG_COMMIT_FAILED", inFlight or landing)
+    SetEventState("SPECIALIZATION_CHANGE_CAST_FAILED", Switch.pending)
+    -- What talents wait on: a load the game has yet to start, a Switch pick
+    -- waiting for its new spec, talents that cannot change yet (retail).
+    SetEventState("SPELLS_CHANGED", not IS_FOREVER and (inFlight or landing
+        or (talent and talent.waitReason == "availability")))
     -- Availability waits, and a Switch pick waiting for its new spec, wake on
     -- movement, resting and the end of a cast or a channel.
     local availability = landing or (gear and gear.waitReason == "availability")
@@ -2845,7 +2895,7 @@ UpdateRequestEvents = function()
                 or event == "UNIT_SPELLCAST_INTERRUPTED")), true)
     end
     SetEventState("UNIT_SPELLCAST_CHANNEL_STOP", availability, true)
-    SetEventState("PLAYER_STOPPED_MOVING", availability)
+    SetEventState("PLAYER_STOPPED_MOVING", availability or inFlight)
     SetEventState("PLAYER_UPDATE_RESTING", availability)
     SetEventState("ADDON_RESTRICTION_STATE_CHANGED", talent and talent.waitReason == "restricted")
     local alive = (gear and gear.waitReason == "alive") or (talent and talent.waitReason == "alive")
@@ -3178,19 +3228,11 @@ function API.SwitchToTalentLoadout(specID, configID, placeGear, placeRunes)
             placeRunes = placeRunes }
         Switch.pending = pending
         UpdateRequestEvents()
-        -- A spec change that never lands (refused without a cast, or a cast
-        -- this missed) ends here, never loading on a later spec change: one
-        -- timer, since a refusal fires no event.
-        C_Timer.After(Switch.TIMEOUT, function()
-            if Switch.pending ~= pending then return end
-            Switch.Trace(true, "spec change timed out: no spec event for the wanted spec")
-            Switch.pending = nil
-            UpdateRequestEvents()
-            HideSpecChangeWarning("spec")
-        end)
-        if not pcall(C_SpecializationInfo.SetSpecialization, index) then
-            Switch.pending = nil
-            UpdateRequestEvents()
+        -- Refused: it answers false. Accepted: its spec event, its cast's
+        -- failure, combat or a change of place ends it.
+        local ok, accepted = pcall(C_SpecializationInfo.SetSpecialization, index)
+        if not ok or accepted == false then
+            if Switch.pending == pending then Switch.Drop("the game refused it") end
             return "failed"
         end
     end
