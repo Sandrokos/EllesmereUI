@@ -66,8 +66,7 @@ local SWAP_MODES = {
 -- The activities a loadout applies to (owner 2026-11-17). Every place is one
 -- activity at most (ActivityFor); a place that is none swaps nothing.
 -- Retail: each of the season's Mythic+ dungeons on Mythic and in keys
--- ("d:<instanceID>"), this season's raids on every difficulty ("raid"; its
--- Mythic and Non-Mythic picks from before, "raidm" / "raidn", go first; each
+-- ("d:<instanceID>"), this season's raids on every difficulty ("raid"; each
 -- of their bosses is "rb:<instanceID>:<encounterID>", owner 2026-12-03), every
 -- other raid, each arena ("a:<instanceID>") and battleground ("b:<instanceID>") of
 -- the Talent Reminders zone list, Timewalking, Delves and the open world. A
@@ -77,6 +76,7 @@ local SWAP_MODES = {
 -- Labels are the tab's English text; L() translates them.
 local ACTIVITY_LABELS = {
     raidold = "Old Raids",
+    -- Talent Reminders' names for the season's raids (the Loadout Manager: "raid").
     raidm = "Raid (Mythic)", raidn = "Raid (Non-Mythic)",
     tw = "Timewalking", delve = "Delves", pvp = "Battlegrounds",
     world = "Open World", dungeon = "Dungeons", riding = "Riding",
@@ -1132,8 +1132,8 @@ end
 -- Forever the shared bucket's where the spec group holds none. Retail: the
 -- saved loadout your spec's own pick, the place's (in any spec) or its
 -- category's default names (Rules.PlaceKeys; the Mythic+ default: this
--- season's dungeons only). difficultyID: a raid's, for its Mythic pick.
-local function LoadoutFor(act, difficultyID)
+-- season's dungeons only).
+local function LoadoutFor(act)
     if not act then return nil end
     if not IS_FOREVER then
         local def = Rules.FallbackKey(act, function(id)
@@ -1142,7 +1142,7 @@ local function LoadoutFor(act, difficultyID)
             end
             return false
         end)
-        for _, key in ipairs(Rules.PlaceKeys(act, GetCurrentSpecID(), difficultyID == RAID_MYTHIC, def)) do
+        for _, key in ipairs(Rules.PlaceKeys(act, GetCurrentSpecID(), def)) do
             local lo = Switch.PlaceOf(key)
             if lo then return lo end
         end
@@ -1166,7 +1166,7 @@ end
 -- boss pick, the picked one (so a re-check or Gear Follows Talents keeps it).
 local function PlaceLoadoutFor(ctx, act)
     if act == "raid" and raidPick and raidPick.instanceID == ctx.instanceID then return raidPick.lo end
-    return LoadoutFor(act, ctx.difficultyID)
+    return LoadoutFor(act)
 end
 
 local function GetAssignedSetForContext(ctx)
@@ -2022,8 +2022,8 @@ end
 
 -- The loadouts these bosses of a raid call for (Rules.GroupChoices): each
 -- boss's saved loadout, else the raid's Default, in any spec.
-function Switch.BossChoices(instanceID, bosses, difficultyID)
-    local raidLo = LoadoutFor("raid", difficultyID)
+function Switch.BossChoices(instanceID, bosses)
+    local raidLo = LoadoutFor("raid")
     return Rules.GroupChoices(bosses, function(b)
         return Switch.PlaceOf(Rules.BossAct(instanceID, b.encounterID)) or raidLo
     end)
@@ -2051,8 +2051,7 @@ local function RaidBossCheck(ctx)
     if raidPick and raidPick.instanceID == instanceID then return false end
     if not HasBossLoadouts(instanceID) then return false end
     local killed, inRun = RB.Killed(instanceID, ctx.difficultyID)
-    local choices = Switch.BossChoices(instanceID, Rules.AliveBosses(RB.Bosses(instanceID), killed, inRun),
-        ctx.difficultyID)
+    local choices = Switch.BossChoices(instanceID, Rules.AliveBosses(RB.Bosses(instanceID), killed, inRun))
     local path = Rules.BossPath(choices)
     if path == "none" then
         -- The journal not read yet: the raid's own loadout, as without bosses.
@@ -2226,7 +2225,7 @@ CheckAndSwap = function(gearOnly, confirmed)
     end
     if Switch.tracing then
         local act = ActivityFor(ctx)
-        local held = act and LoadoutFor(act, ctx.difficultyID)
+        local held = act and LoadoutFor(act)
         Switch.Trace(true, ("check: %s, type %s, difficulty %s, id %s -> activity %s; loadout %s (talent %s, gear %s); applies: talent %s, gear %s; ask %s"):format(
             tostring(ctx.name), tostring(ctx.instanceType), tostring(ctx.difficultyID), tostring(ctx.instanceID),
             tostring(act), held and "found" or "none", tostring(held and held.talent and held.talent.name),
@@ -3155,10 +3154,10 @@ function API.AddLoadout(gear, talent, acts)
     if ok then Edited() end
     return ok, why, key
 end
--- The default a place falls back to (retail; a raid boss, and a raid's Mythic
--- or Non-Mythic pick: the season raids' "raid").
+-- The default a place falls back to (retail; a raid boss: the season
+-- raids' "raid").
 function API.DefaultKeyOf(act)
-    if act == "raidm" or act == "raidn" or Rules.ParseBossAct(act) then return "raid" end
+    if Rules.ParseBossAct(act) then return "raid" end
     return Rules.DefaultKeyOf(act)
 end
 function API.DeleteLoadout(key, index)

@@ -147,20 +147,10 @@ end
 
 local TRActs = {}
 
--- Test builds saved this season's raid as one "raid" key on retail: it reads
--- as both of the raid's activities, and an edit writes it as both.
-local function SetHas(set, act)
-    return set[act] == true or (set.raid == true and (act == "raidm" or act == "raidn"))
-end
-local function SplitRaid(set)
-    if set.raid and not EllesmereUI.IS_FOREVER then set.raid, set.raidm, set.raidn = nil, true, true end
-    return set
-end
-
 -- Whether a reminder names an activity.
 function TRActs.Has(r, act)
     if act == nil then return false end
-    if type(r.acts) == "table" then return SetHas(r.acts, act) end
+    if type(r.acts) == "table" then return r.acts[act] == true end
     local zns = r.zoneNames
     if type(zns) == "table" and #zns > 0 then
         for i = 1, #zns do
@@ -190,7 +180,7 @@ end
 -- Whether a reminder's Not Needed reminder shows in an activity.
 function TRActs.NotNeededHas(r, act)
     if act == nil then return false end
-    if type(r.notNeededActs) == "table" then return SetHas(r.notNeededActs, act) end
+    if type(r.notNeededActs) == "table" then return r.notNeededActs[act] == true end
     local mode = NotNeededMode(r)
     if mode == "all" then return act ~= "world" end
     if mode == "season" then return SEASON_ACTS[act] == true end
@@ -201,7 +191,7 @@ end
 -- through its zones takes them as activities now, its zones no longer on the
 -- list staying in zoneNames.
 function TRActs.Edit(r)
-    if type(r.acts) == "table" then return SplitRaid(r.acts) end
+    if type(r.acts) == "table" then return r.acts end
     local acts, legacy = {}, {}
     for _, zn in ipairs(SavedZones(r) or {}) do
         local za = ZONE_ACTS[zn]
@@ -221,7 +211,7 @@ end
 -- its old choice takes that choice over keys (the checklist's activities),
 -- less the reminder's own activities.
 function TRActs.EditNotNeeded(r, keys)
-    if type(r.notNeededActs) == "table" then return SplitRaid(r.notNeededActs) end
+    if type(r.notNeededActs) == "table" then return r.notNeededActs end
     local nn = {}
     for _, k in ipairs(keys) do
         if TRActs.NotNeededHas(r, k) and not TRActs.Has(r, k) then nn[k] = true end

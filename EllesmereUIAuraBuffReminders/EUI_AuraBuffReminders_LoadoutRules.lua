@@ -336,8 +336,8 @@ end
 -- spec's, else the first in spec order. Every other pick stays its own spec's
 -- (R.SpecKey), so no spec gains or loses one: another spec's, a gear-only one
 -- and the open world's (nothing asks there before its gear would go on). Raid
--- (Mythic) and Raid (Non-Mythic) stay apart unless one loadout holds both: All
--- Raids ("raid"). A talent link no loadout uses becomes a loadout of its own. Returns
+-- (Mythic) and Raid (Non-Mythic) are one raid now: the Mythic loadout is its
+-- pick, the other stays a saved loadout. A talent link no loadout uses becomes a loadout of its own. Returns
 -- { list = { [id] = lo }, places = { [act] = id }, nextID }.
 function R.MigrateToSaved(o)
     local list, places, byKey, taken = {}, {}, {}, {}
@@ -419,25 +419,22 @@ function R.MigrateToSaved(o)
                     end
                 end
             end
-            if held.raidm and held.raidm == held.raidn then
-                held.raid, held.raidm, held.raidn = held.raidm, nil, nil
-            end
+            held.raid = held.raid or held.raidm or held.raidn
+            held.raidm, held.raidn = nil, nil
         end
     end
 
-    -- The bucket whose picks are every spec's, by place; a raid's keys go together.
-    local function Family(act) return (act == "raidm" or act == "raidn") and "raid" or act end
+    -- The bucket whose picks are every spec's, by place.
     local function ForAll(p, act, lo) return not p.spec or (act ~= "world" and lo.specID == p.spec) end
     local winner = {}
     for _, p in ipairs(picks) do
         for act, lo in pairs(p.acts) do
-            local family = Family(act)
-            if ForAll(p, act, lo) and (winner[family] == nil or p.key == o.current) then winner[family] = p end
+            if ForAll(p, act, lo) and (winner[act] == nil or p.key == o.current) then winner[act] = p end
         end
     end
     for _, p in ipairs(picks) do
         for act, lo in pairs(p.acts) do
-            if winner[Family(act)] == p and ForAll(p, act, lo) then
+            if winner[act] == p and ForAll(p, act, lo) then
                 places[act] = lo.id
             elseif p.spec then
                 places[R.SpecKey(act, p.spec)] = lo.id
@@ -514,15 +511,10 @@ function R.SpecPlace(key)
 end
 
 -- The keys that can hold a place's pick for specID (nil: not known yet), the
--- first that does wins: the spec's own, the place's, its category Default. A
--- season raid ("raid") asks its Mythic or Non-Mythic pick before All Raids.
-function R.PlaceKeys(act, specID, mythic, defaultKey)
-    local base = act == "raid" and { mythic and "raidm" or "raidn", "raid" } or { act }
-    local keys = {}
-    if specID then
-        for _, key in ipairs(base) do keys[#keys + 1] = R.SpecKey(key, specID) end
-    end
-    for _, key in ipairs(base) do keys[#keys + 1] = key end
+-- first that does wins: the spec's own, the place's, its category Default.
+function R.PlaceKeys(act, specID, defaultKey)
+    local keys = { specID and R.SpecKey(act, specID) or act }
+    if specID then keys[2] = act end
     keys[#keys + 1] = defaultKey
     return keys
 end

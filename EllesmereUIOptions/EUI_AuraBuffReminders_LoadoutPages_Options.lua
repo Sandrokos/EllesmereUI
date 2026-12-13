@@ -210,8 +210,6 @@ local function CategoryActs(category)
         for _, raid in ipairs(LM.SeasonRaids()) do
             for _, b in ipairs(LM.RaidBosses(raid.id)) do acts[#acts + 1] = LM.BossAct(raid.id, b.encounterID) end
         end
-        acts[#acts + 1] = "raidm"
-        acts[#acts + 1] = "raidn"
         acts[#acts + 1] = "raidold"
     elseif category == "pvp" then
         for _, m in ipairs(LM.PvpMaps("arena")) do acts[#acts + 1] = "a:" .. m.id end
@@ -368,10 +366,6 @@ function ns._BuildLoadoutCategory(parent, y)
     elseif category == "raids" then
         Section("RAIDS")
         Row(EllesmereUI.L("Default") .. " " .. DIM .. "(" .. Label("raid") .. ")|r", "raid", true)
-        -- Picks from before All Raids: shown while there is one.
-        for _, act in ipairs({ "raidm", "raidn" }) do
-            if LM.Saved.PlaceCount({ act }) > 0 then Row(Label(act), act) end
-        end
         local raids, counts, bossesOf = LM.SeasonRaids(), {}, {}
         for _, raid in ipairs(raids) do
             bossesOf[raid.id] = LM.RaidBosses(raid.id)
