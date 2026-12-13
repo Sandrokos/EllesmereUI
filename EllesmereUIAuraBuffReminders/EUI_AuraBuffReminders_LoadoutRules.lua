@@ -352,12 +352,12 @@ end
 
 -- Switch's load once the spec has changed: "load" when the new spec lists
 -- the loadout and has settled (its own last loadout applied: a load sent
--- before then is accepted and never happens, trace 2026-12-07), or once the
--- retries ran out (the load then says what is wrong); "wait" until then;
+-- before then is accepted and never happens, trace 2026-12-07), or once its
+-- deadline passed (the load then says what is wrong); "wait" until then;
 -- "drop" once the spec moved on.
 function R.SwitchLoadStep(o)
     if o.specChanged then return "drop" end
-    if (o.listed and o.settled) or (o.tries or 0) >= (o.maxTries or 0) then return "load" end
+    if (o.listed and o.settled) or o.expired then return "load" end
     return "wait"
 end
 
@@ -383,10 +383,19 @@ function R.PickAlreadySelected(o)
     return o.targetConfigID ~= nil and o.selectedConfigID == o.targetConfigID
 end
 
--- A talent swap waiting on availability also wakes on a timer: its events
--- (movement, a cast's end, resting) may never fire while you stand still.
-function R.WaitWakesOnTimer(kind, reason)
-    return kind == "talent" and reason == "availability"
+-- A talent swap waiting on availability also wakes once on a timer: its
+-- events (movement, a cast's end, resting) may never fire while you stand
+-- still. woken: its one timer is spent, so only events wake it now.
+function R.WaitWakesOnTimer(kind, reason, woken)
+    return kind == "talent" and reason == "availability" and not woken
+end
+
+-- The old data can become saved loadouts: the specs (a count) and your spec
+-- are known, and every talent loadout's spec is (unknown: one is not), or
+-- the game said its lists are loaded (what is still unknown stays so).
+function R.MigrateReady(o)
+    if (o.specs or 0) == 0 or o.current == nil then return false end
+    return not o.unknown or o.loaded == true
 end
 
 -- The switching panel once Switch's spec event is read: "talents" while the

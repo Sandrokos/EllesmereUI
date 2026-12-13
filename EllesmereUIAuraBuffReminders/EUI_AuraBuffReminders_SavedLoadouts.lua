@@ -301,6 +301,18 @@ function SL.PlaceCount(acts)
     return n
 end
 
+-- Whether a loadout with talents holds field ("gear" or "runes"). Asked by
+-- event handlers: it walks the stored list, building nothing.
+function SL.AnyWithTalents(field)
+    local list = not IS_FOREVER and List()
+    if not list then return false end
+    for _, lo in pairs(list) do
+        local v = type(lo) == "table" and lo.configID and lo[field]
+        if v and (type(v) ~= "table" or next(v) ~= nil) then return true end
+    end
+    return false
+end
+
 -- How many loadouts besides exceptID use gear set gear (any case).
 function SL.SetUsers(gear, exceptID)
     if IS_FOREVER then return end
@@ -323,7 +335,7 @@ function SL.OnConfig(configID)
 end
 
 -- -----------------------------------------------------------------------------
--- Migration (once per character, at login)
+-- Migration (once per character, while the Loadout Manager is on)
 -- -----------------------------------------------------------------------------
 
 -- Makes saved loadouts from the old data: the per-spec place loadouts, the

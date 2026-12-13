@@ -14,11 +14,19 @@ ns.Folio = Folio
 -- Blizzard_MidnightLandingPage.lua: RUNES_OF_POWER_SYSTEM_ID / _TREE_ID
 local SYSTEM_ID, TREE_ID = 48, 1186
 local FALLBACK_ICON = 134400
--- A commit of ours fires TRAIT_CONFIG_UPDATED: it is not a player edit.
-local APPLY_SETTLE = 1.0
 
--- True from a commit of ours until its update events have passed.
+-- True from a commit of ours until the game reports it done (a talent load
+-- sent meanwhile fails). Its two events are registered only that long.
 Folio.applying = false
+local commitWatch = CreateFrame("Frame")
+local function CommitDone()
+    Folio.applying = false
+    commitWatch:UnregisterAllEvents()
+end
+commitWatch:SetScript("OnEvent", function(_, _, configID)
+    if issecretvalue(configID) or configID ~= Folio.ConfigID() then return end
+    CommitDone()
+end)
 
 local function Call(fn, ...)
     if not fn then return nil end
@@ -98,10 +106,6 @@ function Folio.Describe(saved)
     return list
 end
 
-local function Settle()
-    C_Timer.After(APPLY_SETTLE, function() Folio.applying = false end)
-end
-
 -- Puts saved runes back: "applied", "none" (nothing differs), "locked" or
 -- "failed" (rolled back). The caller keeps it out of combat.
 function Folio.Apply(saved)
@@ -109,16 +113,18 @@ function Folio.Apply(saved)
     if not configID then return "locked" end
     local changes = ns.LoadoutRules.RuneChanges(saved, Folio.ReadNodes(configID))
     if #changes == 0 then return "none" end
-    Folio.applying = true
     local selected = 0
     for _, c in ipairs(changes) do
         if Call(C_Traits.SetSelection, configID, c.nodeID, c.entryID) then selected = selected + 1 end
     end
+    -- Watched from before the commit: its event can come inside the call.
+    Folio.applying = true
+    commitWatch:RegisterEvent("TRAIT_CONFIG_UPDATED")
+    commitWatch:RegisterEvent("CONFIG_COMMIT_FAILED")
     if selected == 0 or not Call(C_Traits.CommitConfig, configID) then
+        CommitDone()
         Call(C_Traits.RollbackConfig, configID)
-        Settle()
         return "failed"
     end
-    Settle()
     return "applied"
 end

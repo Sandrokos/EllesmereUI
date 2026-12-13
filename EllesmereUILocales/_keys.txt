@@ -796,7 +796,7 @@ Delete Spell
 Delete \
 Delete all %1$d loadouts for %2$s?
 Delete all %1$d talent reminders for %2$s?
-Delete loadout %s? This cannot be undone.
+Delete loadout %s?
 Delete saved data
 Delete the group %1$s? Its friends go back to Favorites or the Friends section.
 Delete the macro %s?

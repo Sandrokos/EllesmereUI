@@ -47,8 +47,8 @@ end
 -- them are kept (hidden in options) and still name-match at runtime --
 -- re-adding a zone here revives its reminders in the options list too.
 -- instanceID = GetInstanceInfo() 8th return, locale-proof. The season's raids
--- are also read from the Encounter Journal's Current Season tier at load
--- (AddJournalSeasonRaids below); the ones here (the journal's order, client
+-- are also read from the Encounter Journal's Current Season tier once a raid
+-- is asked about (JoinSeasonRaids below); the ones here (the journal's order, client
 -- 12.1.7 JournalTierXInstance) stand in until it answers.
 local TALENT_REMINDER_ZONES = {
     { name="The Tidebound Grotto",    type="raid", instanceID=2987 },
@@ -149,7 +149,8 @@ end
 -- EncounterJournal: a tier past EJ_TIER_DATA is "current season"); its raids
 -- the list does not hold yet join it, after its raids. The world bosses'
 -- entry is skipped. The journal's selected tier is
--- shared with its window, so it is put back. Returns how many joined.
+-- shared with its window, so it is put back. Returns how many joined, and
+-- whether the journal answered.
 local function AddJournalSeasonRaids()
     if not (EJ_GetNumTiers and EJ_SelectTier and EJ_GetCurrentTier and EJ_GetInstanceByIndex
             and EJ_GetInstanceInfo and LE_EXPANSION_LEVEL_CURRENT) then return 0 end
@@ -184,9 +185,17 @@ local function AddJournalSeasonRaids()
         ZONE_ACTS[z.name] = { raid = true }
     end
     if #found > 0 then SEASON_ACTS.raid = true end
-    return #found
+    return #found, i > 1
 end
-pcall(AddJournalSeasonRaids)
+-- Joined on demand (ns.RaidBosses: a raid you are in that the list does not
+-- name, or the options' raid lists), never at load: nothing reads the journal
+-- until then. Asked again until the journal has answered.
+local journalJoined
+local function JoinSeasonRaids()
+    if journalJoined then return end
+    local ok, _, answered = pcall(AddJournalSeasonRaids)
+    journalJoined = ok and answered or nil
+end
 
 -- A reminder's zones as saved: the list, or the single zone of an older version.
 local function SavedZones(r)
@@ -195,7 +204,7 @@ local function SavedZones(r)
     return r.zoneName and { r.zoneName } or nil
 end
 
-local TRActs = {}
+local TRActs = { JoinSeasonRaids = JoinSeasonRaids }
 
 -- An activity key as it reads now: Raid (Mythic) / Raid (Non-Mythic) are Raid.
 function TRActs.Canon(k)
@@ -546,9 +555,6 @@ local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_LOGIN" then
-        -- The journal may not have answered at load.
-        pcall(AddJournalSeasonRaids)
-
         -- Get DB reference from ABR
         db = _G._EABR_AceDB
         if not db then return end

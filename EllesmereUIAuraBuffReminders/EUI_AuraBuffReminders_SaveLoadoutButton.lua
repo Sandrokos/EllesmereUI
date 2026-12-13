@@ -97,6 +97,13 @@ end
 -- Update: one saved loadout from what you have on
 -- -----------------------------------------------------------------------------
 
+-- A write to the saved loadouts: an undo step while the options page is open
+-- (its LM._UndoStep, there once the options have loaded), else just the write.
+local function Write(label, undoable, fn)
+    if LM._UndoStep then return LM._UndoStep(label, undoable, fn) end
+    fn()
+end
+
 -- Ends an update: the loadout's runes (when the Folio could be read) and,
 -- for a new set, its gear; then one chat line names what was updated.
 local function FinishUpdate(lo, setName, isNew)
@@ -104,7 +111,11 @@ local function FinishUpdate(lo, setName, isNew)
     local fields = {}
     if isNew then fields.gear = setName end
     if runes then fields.runes = next(runes) and runes or false end
-    if next(fields) then SL.Edit(lo.id, fields) end
+    -- What you wear went over a set that exists: the game keeps no copy of it,
+    -- so undo cannot take that update back.
+    Write("Update Loadout", isNew, function()
+        if next(fields) then SL.Edit(lo.id, fields) end
+    end)
     Changed()
     local withRunes = runes and next(runes) ~= nil
     local msg
@@ -253,10 +264,12 @@ local function SaveNew(configID, specID, talentName, name)
     local setName, why = SL.SaveWorn(name, specID)
     if not setName then return Fail(why) end
     local runes = CaptureRunes()
-    SL.Add({
-        name = name, specID = specID, configID = configID, talentName = talentName,
-        gear = setName, runes = runes and next(runes) and runes or nil,
-    })
+    Write("Add Loadout", true, function()
+        SL.Add({
+            name = name, specID = specID, configID = configID, talentName = talentName,
+            gear = setName, runes = runes and next(runes) and runes or nil,
+        })
+    end)
     Changed()
     local msg = (runes and next(runes)) and EllesmereUI.Lf("Saved loadout %s: gear set %s and runes.", name, setName)
         or EllesmereUI.Lf("Saved loadout %s: gear set %s.", name, setName)
@@ -307,10 +320,12 @@ end
 
 -------------------------------------------------------------------------------
 --  The talent panel's button, in the bottom bar between the search box and
---  Apply Changes (owner 2026-12-07). Shown while the Loadout Manager is on;
---  it reads "Update Loadout" once a saved loadout uses the selected talents.
+--  Apply Changes (owner 2026-12-07). Nothing is built, hooked or registered
+--  until the Loadout Manager is on (LM._OnEnabled, from the engine); switched
+--  off again, the button hides and its events go. It reads "Update Loadout" once a saved loadout uses the selected talents.
 -------------------------------------------------------------------------------
 local button, buttonLabel
+local function Enabled() return LM.DB().enabled and true or false end
 -- What can change the selected talents, their loadouts or a set while the
 -- panel shows.
 local WATCH_EVENTS = { "TRAIT_CONFIG_LIST_UPDATED", "TRAIT_CONFIG_UPDATED", "ACTIVE_COMBAT_CONFIG_CHANGED",
@@ -324,8 +339,7 @@ local function SelectedIDs()
 end
 
 UpdateButton = function()
-    if not button then return end
-    button:SetShown(LM.DB().enabled and true or false)
+    if not (button and Enabled()) then return end
     if buttonLabel then
         buttonLabel:SetText(EllesmereUI.L(#SelectedIDs() > 0 and "Update Loadout" or "Save Loadout"))
     end
@@ -378,24 +392,32 @@ local function CreateButton()
     end)
     button:HookScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
     talents:HookScript("OnShow", function()
+        if not Enabled() then return end
         for _, event in ipairs(WATCH_EVENTS) do watcher:RegisterEvent(event) end
         UpdateButton()
     end)
     talents:HookScript("OnHide", function() watcher:UnregisterAllEvents() end)
-    if talents:IsShown() then
+end
+
+-- The Loadout Manager was switched on or off (or is on at login): the button
+-- and its events follow. Blizzard's talent screen loads on demand; its load is
+-- waited for only while the manager is on.
+local loader = CreateFrame("Frame")
+function LM._OnEnabled()
+    local on = Enabled()
+    local loaded = C_AddOns.IsAddOnLoaded("Blizzard_PlayerSpells")
+    if on and not loaded then loader:RegisterEvent("ADDON_LOADED") else loader:UnregisterEvent("ADDON_LOADED") end
+    if on and loaded then CreateButton() end
+    if not button then return end
+    button:SetShown(on)
+    watcher:UnregisterAllEvents()
+    if on and button:GetParent():IsShown() then
         for _, event in ipairs(WATCH_EVENTS) do watcher:RegisterEvent(event) end
     end
     UpdateButton()
 end
-
-local loader = CreateFrame("Frame")
-loader:SetScript("OnEvent", function(self, _, addon)
-    if addon ~= "Blizzard_PlayerSpells" then return end
-    self:UnregisterEvent("ADDON_LOADED")
-    CreateButton()
+loader:SetScript("OnEvent", function(_, _, addon)
+    if addon == "Blizzard_PlayerSpells" then LM._OnEnabled() end
 end)
-if C_AddOns.IsAddOnLoaded("Blizzard_PlayerSpells") then
-    CreateButton()
-else
-    loader:RegisterEvent("ADDON_LOADED")
-end
+-- The engine calls it at login; loaded later than that, it starts here.
+if IsLoggedIn() and Enabled() then LM._OnEnabled() end

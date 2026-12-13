@@ -301,16 +301,15 @@ local function Save()
     end
     if name then fields.name = name end
 
+    -- One undo step, with the place that takes a new loadout (onSaved).
     local id = editing
-    if editing then
-        SL.Edit(editing, fields)
-    else
-        id = SL.Add(fields)
-        if not id then return SetError("nochar") end
-    end
     local onSaved = state.onSaved
+    ns.Loadouts._UndoStep(editing and "Edit Loadout" or "Add Loadout", true, function()
+        if editing then SL.Edit(editing, fields) else id = SL.Add(fields) end
+        if id and onSaved then onSaved(id) end
+    end)
+    if not id then return SetError("nochar") end
     Close()
-    if onSaved then onSaved(id) end
 end
 
 -------------------------------------------------------------------------------

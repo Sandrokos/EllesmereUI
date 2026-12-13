@@ -19,8 +19,16 @@ local RAID_MYTHIC, RAID_FINDER = 16, 17
 -------------------------------------------------------------------------------
 --  Season raids
 -------------------------------------------------------------------------------
+-- The Encounter Journal's raids of this season the list does not name join it
+-- the first time a raid is asked about (EllesmereUIABR_TalentReminders.lua).
+local function JoinJournalRaids()
+    local join = ns.TRActs and ns.TRActs.JoinSeasonRaids
+    if join then join() end
+end
+
 -- { { id = instance ID, name }, ... } in the zone list's order.
 function RB.SeasonRaids()
+    JoinJournalRaids()
     local list = {}
     for _, z in ipairs(_G._EABR_TALENT_REMINDER_ZONES or NO_ENTRIES) do
         if z.type == "raid" and z.instanceID then
@@ -32,12 +40,17 @@ function RB.SeasonRaids()
     return list
 end
 
-function RB.IsSeasonRaid(instanceID)
-    if not instanceID then return false end
+local function Listed(instanceID)
     for _, z in ipairs(_G._EABR_TALENT_REMINDER_ZONES or NO_ENTRIES) do
         if z.type == "raid" and z.instanceID == instanceID then return true end
     end
     return false
+end
+function RB.IsSeasonRaid(instanceID)
+    if not instanceID then return false end
+    if Listed(instanceID) then return true end
+    JoinJournalRaids()
+    return Listed(instanceID)
 end
 
 -------------------------------------------------------------------------------

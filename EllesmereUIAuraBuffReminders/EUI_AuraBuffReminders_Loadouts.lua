@@ -48,8 +48,8 @@ local GENERAL_DEFAULTS = {
     specSwap = true,     -- re-run swaps when your specialization changes inside an instance
     specWarning = true,  -- the DON'T MOVE panel while a talent loadout loads
     askBeforeSwap = false, -- a Yes / No prompt before every automatic swap (the Auto-Swap dropdown)
-    gearFollowsTalents = true, -- a talent loadout becoming active equips its linked gear set (retail)
-    runesFollowTalents = true, -- ...and puts its saved Omnium Folio runes back (retail)
+    gearFollowsTalents = false, -- a talent loadout becoming active equips its linked gear set (retail)
+    runesFollowTalents = false, -- ...and puts its saved Omnium Folio runes back (retail)
 }
 
 -- The Auto-Swap dropdown is a view over three of them: { gearEnabled,
@@ -725,10 +725,16 @@ local function DeferRequest(request, message, combat, waitReason, quiet)
     end
     request.waitReason = combat and "combat" or waitReason or "availability"
     if combat then CombatQueue.Defer(request.kind, RESUME_AFTER_COMBAT[request.kind]) end
-    if Rules.WaitWakesOnTimer(request.kind, request.waitReason) then
+    -- One timed wake per request, not a chain: standing still after a load that
+    -- failed or a commit still running fires none of the wait's events. Past
+    -- it only events wake the swap, and the panel does not stay up for them.
+    if Rules.WaitWakesOnTimer(request.kind, request.waitReason, request.timerWoke) then
+        request.timerWoke = true
         C_Timer.After(1.0, function()
             if requests[request.kind] == request and request.waitReason == "availability" then ScheduleRequest(request) end
         end)
+    elseif request.kind == "talent" and request.waitReason == "availability" then
+        HideSpecChangeWarning("talents")
     end
     -- One line per kind of wait. Combat lines can be muted (EllesmereUI.Print
     -- in raid combat) and quiet waits print nothing; neither may swallow a
@@ -975,12 +981,7 @@ end
 -- Whether a saved loadout with talents holds field ("gear" or "runes").
 function API.AnyOnConfig(field)
     local SL = API.Saved
-    if IS_FOREVER or not SL then return false end
-    for _, lo in ipairs(SL.List() or NO_ENTRIES) do
-        local v = lo.configID and lo[field]
-        if v and (type(v) ~= "table" or next(v) ~= nil) then return true end
-    end
-    return false
+    return SL ~= nil and SL.AnyWithTalents(field)
 end
 
 -- The saved loadout talent loadout configID's gear and runes follow (Gear /
@@ -1044,7 +1045,7 @@ local DELVE_DIFFICULTIES = { [208] = true }                    -- Delves
 
 -- This season's raids, by instance ID: the Talent Reminders zone list, the
 -- one place the season's raids are named (its SEASON UPDATE tag, and the
--- Encounter Journal's Current Season tier, read at load and login). Read on
+-- Encounter Journal's Current Season tier, read once one is asked for). Read on
 -- every call: the journal's raids can join after the first one.
 local function SeasonRaid(instanceID)
     return RB.IsSeasonRaid(instanceID)
@@ -1443,13 +1444,13 @@ local function TryActivateSpecGroup(request)
     ScheduleRequest(request, true)
 end
 
--- A talent load that failed waits and retries quietly; only the last
--- failure is reported (owner 2026-12-07). A Switch keeps its panel up.
+-- A talent load that failed waits and retries quietly once; failing again
+-- says so (owner 2026-12-07). A Switch keeps its panel up until then.
 function Switch.LoadFailed(request, loadout)
     request.inFlight = nil
     if not request.manual then HideSpecChangeWarning("talents") end
     request.reportGiveUp = true
-    DeferRequest(request, EllesmereUI.Lf("Could not load talent loadout %s.", Bad(loadout.name)), false, nil, true)
+    DeferRequest(request, EllesmereUI.Lf("Could not load talent loadout %s.", Bad(loadout.name)), false, nil, not request.timerWoke)
 end
 
 -- The UI-aware load can do nothing at all (after a spec change the talent
@@ -1570,7 +1571,8 @@ TryLoadTalentLoadout = function(request)
         tostring(loadout.name), tostring(okLoad), tostring(request.commitFailed), tostring(request.casting)))
     -- Its cast can start a moment after it returns, and a load sent meanwhile
     -- collides with it (LoadConfig Error, trace 2026-12-07). Only if nothing
-    -- has started a second on does the config load directly.
+    -- has started a second on does the config load directly. One timer per
+    -- load: a load that does nothing fires no event to wait on.
     if okLoad and not request.commitFailed then
         C_Timer.After(1.0, function() Switch.DirectLoad(request, loadout) end)
     end
@@ -2292,6 +2294,7 @@ local function ResumeRequests(waitReason)
             ScheduleRequest(request)
         end
     end
+    Switch.WakeLanding()
 end
 
 -- -----------------------------------------------------------------------------
@@ -2409,6 +2412,9 @@ EVENT_HANDLERS.PLAYER_ENTERING_WORLD = function(_, initialLogin, reloading)
         HandlePossibleInstanceEntry()
         ResumeRequests()
     end
+    -- The old data still waits to become saved loadouts: past the login's own
+    -- loading screen the talent lists are in.
+    if Switch.migrating then API._MigrateSaved(not initialLogin) end
     RequestRefresh()
 end
 
@@ -2428,9 +2434,9 @@ EVENT_HANDLERS.CHALLENGE_MODE_START = function()
 end
 
 -- Registered while automation is live in a season raid (retail). A kill
--- ends the pick and Not now; once out of combat, and 2s on so the lock has
--- the kill, the bosses still alive are checked again. A wipe does nothing.
-local BOSS_KILL_DELAY = 2
+-- ends the pick and Not now; once out of combat the bosses still alive are
+-- checked again (NoteKill holds the kill until the lock has it). A wipe does
+-- nothing.
 EVENT_HANDLERS.ENCOUNTER_END = function(_, encounterID, _, _, _, success)
     if issecretvalue(encounterID) or issecretvalue(success) or success ~= 1 then return end
     local ctx = GetCurrentInstanceContext()
@@ -2439,10 +2445,8 @@ EVENT_HANDLERS.ENCOUNTER_END = function(_, encounterID, _, _, _, success)
     raidPick, raidDismissed = nil, nil
     local key = BuildAutoInstanceKey(ctx)
     local function Recheck()
-        C_Timer.After(BOSS_KILL_DELAY, function()
-            if not AutomationLive() or key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
-            QueueAutoCheck()
-        end)
+        if not AutomationLive() or key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
+        QueueAutoCheck()
     end
     if InCombatLockdown() then CombatQueue.Defer("raidBossKill", Recheck) else Recheck() end
 end
@@ -2481,6 +2485,56 @@ function Switch.Load(specID, configID, placeGear, placeRunes)
     TryLoadTalentLoadout(request)
 end
 
+-- A Switch pick whose spec has landed (Switch.landing) loads once the new
+-- spec lists it and nothing is changing talents: the new spec's talent list
+-- can lag its spec event, and the spec change goes on applying the spec's own
+-- last loadout after it (a load sent meanwhile is accepted and never happens).
+-- Waiting for that loadout to match the live build could hold the whole wait:
+-- it often never matches exactly.
+function Switch.LandCheck()
+    Switch.landQueued = nil
+    local picked = Switch.landing
+    if not (picked and picked.mayLoad) then return end
+    if InCombatLockdown() then CombatQueue.Defer("talentSwitch", Switch.LandCheck) return end
+    local listed = GetTalentLoadoutInfoByID(picked.configID) ~= nil
+    local settled = not (CommitCastRunning() or TalentLoadBlocker() or (ns.Folio and ns.Folio.applying))
+    local step = Rules.SwitchLoadStep({
+        listed = listed, settled = settled, expired = picked.expired,
+        specChanged = GetCurrentSpecID() ~= picked.specID,
+    })
+    Switch.Trace(true, ("wait for the new spec: listed %s, settled %s, expired %s -> %s"):format(
+        tostring(listed), tostring(settled), tostring(picked.expired), step))
+    if step == "load" then
+        Switch.Load(picked.specID, picked.configID, picked.placeGear, picked.placeRunes)
+    elseif step == "drop" then
+        Switch.landing = nil
+        UpdateRequestEvents()
+        HideSpecChangeWarning("talents")
+    end
+end
+-- Its events (UpdateRequestEvents) look again next frame, once a frame.
+function Switch.WakeLanding()
+    if Switch.landQueued or not (Switch.landing and Switch.landing.mayLoad) then return end
+    Switch.landQueued = true
+    C_Timer.After(0, Switch.LandCheck)
+end
+-- Two one-shot timers, no chain. The first look is 1s on (LoadoutLocker's
+-- delay): nothing reports that a spec change is done applying its own
+-- loadout. 10s after that the load runs anyway and says what is wrong.
+function Switch.Land(picked)
+    Switch.landing = picked
+    C_Timer.After(1.0, function()
+        if Switch.landing ~= picked then return end
+        picked.mayLoad = true
+        Switch.LandCheck()
+    end)
+    C_Timer.After(11.0, function()
+        if Switch.landing ~= picked then return end
+        picked.expired = true
+        Switch.LandCheck()
+    end)
+end
+
 -- Registered for the player only. It also fires without a spec change
 -- (entering an arena, for one): only a new spec ID counts, so a spec event
 -- that lands before the zone events of an entry never swallows the entry.
@@ -2493,6 +2547,7 @@ local function OnSpecChanged()
         playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext())
     end
     QueueLoadoutSettle()
+    Switch.WakeLanding()
     local specID = GetCurrentSpecID()
     -- The tab's Switch changed spec to reach a loadout: load it now (after
     -- combat, if it began), and skip the re-swap, which would undo the pick.
@@ -2523,51 +2578,10 @@ local function OnSpecChanged()
             RequestRefresh()
             return
         end
-        Switch.landing = picked
         -- The panel goes on to Changing Talents and stays up until the pick's
         -- load ends: its own cast, or none (the load can land without one).
         ShowSpecChangeWarning("talents", ConfigName(picked.configID))
-        -- The new spec's talent list can lag its spec event, and the spec
-        -- change goes on applying the spec's own last loadout after it (a
-        -- load sent meanwhile is accepted and never happens): wait (0.5s at
-        -- a time, 10s at most) until the list has the loadout and no talent
-        -- change is running, then load.
-        local tries = 0
-        -- Ready once nothing is changing talents (LoadoutLocker's timing: a
-        -- flat 1s after the spec lands, then load). Waiting for the spec's
-        -- own last loadout to match the live build could hold all 10s: it
-        -- often never matches exactly.
-        local function Settled()
-            if CommitCastRunning() or TalentLoadBlocker() then return false end
-            if ns.Folio and ns.Folio.applying then return false end
-            return true
-        end
-        local function Load()
-            local listed, settled = GetTalentLoadoutInfoByID(picked.configID) ~= nil, Settled()
-            local step = Rules.SwitchLoadStep({
-                listed = listed, settled = settled,
-                tries = tries, maxTries = 20,
-                specChanged = GetCurrentSpecID() ~= picked.specID,
-            })
-            Switch.Trace(true, ("wait for the new spec: try %d, listed %s, settled %s -> %s"):format(
-                tries, tostring(listed), tostring(settled), step))
-            if step == "load" then
-                Switch.Load(picked.specID, picked.configID, picked.placeGear, picked.placeRunes)
-            elseif step == "drop" then
-                Switch.landing = nil
-                HideSpecChangeWarning("talents")
-            elseif step == "wait" then
-                tries = tries + 1
-                C_Timer.After(0.5, function()
-                    if InCombatLockdown() then CombatQueue.Defer("talentSwitch", Load) else Load() end
-                end)
-            end
-        end
-        -- Never inside the spec event itself: the first look is 1s on
-        -- (LoadoutLocker's delay), then 0.5s at a time.
-        C_Timer.After(1.0, function()
-            if InCombatLockdown() then CombatQueue.Defer("talentSwitch", Load) else Load() end
-        end)
+        Switch.Land(picked)
         UpdateRequestEvents()
         RequestRefresh()
         return
@@ -2734,6 +2748,8 @@ local function OnTalentCatalog(event, configID)
         PruneTalentGear()
     end
     QueueLoadoutSettle()
+    Switch.WakeLanding()
+    if Switch.migrating and event == "TRAIT_CONFIG_LIST_UPDATED" then API._MigrateSaved(true) end
     local request = requests.talent
     if request then
         if event == "TRAIT_CONFIG_UPDATED" and request.inFlight then
@@ -2779,14 +2795,16 @@ UpdateRequestEvents = function()
     -- spec: its talent list and its first card are your spec's.
     local context = AutomationLive() or gear or talent
     local specWatch = context or pageShown
-    if context and not registeredEvents.PLAYER_ENTERING_WORLD then NoteCurrentPlace() end
-    SetEventState("PLAYER_ENTERING_WORLD", context)
+    if context and not Switch.contextOn then NoteCurrentPlace() end
+    Switch.contextOn = context and true or false
+    local landing, migrating = Switch.landing, Switch.migrating
+    SetEventState("PLAYER_ENTERING_WORLD", context or migrating)
     SetEventState("ZONE_CHANGED_NEW_AREA", context)
     SetEventState("CHALLENGE_MODE_START", context)
     SetEventState("WALK_IN_DATA_UPDATE", not IS_FOREVER and context)
     -- Raid boss kills: live automation in a season raid (retail).
     local here = not IS_FOREVER and AutomationLive() and GetCurrentInstanceContext()
-    SetEventState("ENCOUNTER_END", here and here.inInstance and RB.IsSeasonRaid(here.instanceID) or false)
+    SetEventState("ENCOUNTER_END", here and here.inInstance and here.instanceType == "raid" and RB.IsSeasonRaid(here.instanceID) or false)
     SetEventState("PLAYER_MOUNT_DISPLAY_CHANGED", RidingWatchWanted())
     -- Gear Follows Talents: the spec, the talent catalog and the commit
     -- cast's end, while it can act (GearFollowLive).
@@ -2795,12 +2813,13 @@ UpdateRequestEvents = function()
     -- the loadout active now is the baseline, not a change to follow.
     if follow and not Runes.followOn then NoteActiveLoadout() end
     Runes.followOn = follow
-    SetEventState("PLAYER_SPECIALIZATION_CHANGED", specWatch or follow or Switch.pending, true)
+    SetEventState("PLAYER_SPECIALIZATION_CHANGED", specWatch or follow or Switch.pending or landing, true)
     -- Catalogs: a request on that channel, or the open page.
     SetEventState("EQUIPMENT_SETS_CHANGED", gear or pageShown)
     for i = 1, #TALENT_CATALOG_EVENTS do
         local event = TALENT_CATALOG_EVENTS[i]
-        SetEventState(event, talent or pageShown or follow or (FOREVER_GROUP_EVENTS[event] and specWatch))
+        SetEventState(event, talent or pageShown or follow or landing
+            or (migrating and event == "TRAIT_CONFIG_LIST_UPDATED") or (FOREVER_GROUP_EVENTS[event] and specWatch))
     end
     -- Gear: while a swap is verified, or waits on the catalog or availability.
     local gearWait = gear and (gear.verifying or gear.waitReason == "catalog" or gear.waitReason == "availability")
@@ -2814,9 +2833,10 @@ UpdateRequestEvents = function()
         SetEventState(event, inFlight or (FOREVER_GROUP_EVENTS[event] and specWatch))
     end
     SetEventState("PLAYER_REGEN_DISABLED", inFlight)
-    -- Availability waits wake on movement, resting and the end of a cast or
-    -- a channel.
-    local availability = (gear and gear.waitReason == "availability") or (talent and talent.waitReason == "availability")
+    -- Availability waits, and a Switch pick waiting for its new spec, wake on
+    -- movement, resting and the end of a cast or a channel.
+    local availability = landing or (gear and gear.waitReason == "availability")
+        or (talent and talent.waitReason == "availability")
     for i = 1, #TALENT_CAST_EVENTS do
         local event = TALENT_CAST_EVENTS[i]
         SetEventState(event, inFlight or (availability and event == "UNIT_SPELLCAST_STOP")
@@ -2957,6 +2977,7 @@ function API.SetPageShown(shown)
     shown = shown and true or false
     if pageShown == shown then return end
     pageShown = shown
+    if shown and Switch.migrating then API._MigrateSaved(true) end
     UpdateRequestEvents()
 end
 
@@ -3158,7 +3179,8 @@ function API.SwitchToTalentLoadout(specID, configID, placeGear, placeRunes)
         Switch.pending = pending
         UpdateRequestEvents()
         -- A spec change that never lands (refused without a cast, or a cast
-        -- this missed) ends here, never loading on a later spec change.
+        -- this missed) ends here, never loading on a later spec change: one
+        -- timer, since a refusal fires no event.
         C_Timer.After(Switch.TIMEOUT, function()
             if Switch.pending ~= pending then return end
             Switch.Trace(true, "spec change timed out: no spec event for the wanted spec")
@@ -3214,6 +3236,13 @@ end
 function API.SetEnabled(value)
     CancelRequests()
     SetGen("enabled", value and true or false)
+    if value then
+        Switch.Prepare(true)
+    else
+        Switch.pending, Switch.landing, Switch.migrating = nil, nil, nil
+        HideSpecChangeWarning()
+    end
+    if API._OnEnabled then API._OnEnabled() end
     NoteCurrentPlace()
     NoteActiveLoadout()
     UpdateRequestEvents()
@@ -3282,8 +3311,9 @@ end
 -- this character's loadouts go (other characters keep theirs).
 function API.ResetAll()
     CancelRequests()
-    Switch.pending, Switch.landing = nil, nil
+    Switch.pending, Switch.landing, Switch.migrating = nil, nil, nil
     EllesmereUIDB.loadoutManager = nil
+    if API._OnEnabled then API._OnEnabled() end
     local guid = EllesmereUI.CharGUID()
     if guid then
         EllesmereUI.ForgetCharField(guid, "loadouts")
@@ -3298,15 +3328,16 @@ end
 
 -- Saved loadouts (owner 2026-12-09, retail): once per character, the old
 -- place loadouts, talent gear links and runes become saved loadouts
--- (ns.SavedLoadouts.Migrate). It waits, a few tries at most, until the
--- talent catalog can tell every talent loadout's spec (at login a spec's
--- list can still be loading), then runs with what it can read; a link
--- to a talent loadout that is gone for sure is left behind.
-function API._MigrateSaved(tries)
+-- (ns.SavedLoadouts.Migrate), while the Loadout Manager is on. At login a
+-- spec's talent list can still be loading: it then waits (Switch.migrating)
+-- for the game's list event, the next loading screen or the page opening,
+-- which pass loaded, and runs with what it can read; a link to a talent
+-- loadout that is gone for sure is left behind.
+function API._MigrateSaved(loaded)
     local SL = ns.SavedLoadouts
     if IS_FOREVER or not SL then return end
     local saved = EllesmereUI.CharData("savedLoadouts", false)
-    if saved and saved.migrated then return end
+    if saved and saved.migrated then Switch.migrating = nil return end
     local specs = GetSpecList()
     local lists = {}
     for _, spec in ipairs(specs) do
@@ -3323,16 +3354,18 @@ function API._MigrateSaved(tries)
     end
     -- The current spec decides a place two specs held: wait for it too.
     local current = GetCurrentSpecID()
-    local ready, live = #specs > 0 and current ~= nil, {}
+    local unknown, live = false, {}
     for _, configID in ipairs(configs) do
         live[configID] = Rules.ConfigLiveness(configID, lists)
-        if live[configID] == nil then ready = false end
+        if live[configID] == nil then unknown = true end
     end
-    tries = tries or 0
-    if not ready and tries < 10 then
-        C_Timer.After(3, function() API._MigrateSaved(tries + 1) end)
+    if not Rules.MigrateReady({ specs = #specs, current = current, unknown = unknown, loaded = loaded }) then
+        Switch.migrating = true
+        UpdateRequestEvents()
         return
     end
+    local late = Switch.migrating
+    Switch.migrating = nil
     local gear = {}
     for configID, setName in pairs(TalentGearStore(false) or NO_ENTRIES) do
         if live[configID] ~= false then gear[configID] = setName end
@@ -3343,19 +3376,18 @@ function API._MigrateSaved(tries)
         function(configID) return ConfigName(configID) end,
         function(configID) return ConfigSpec(configID) or nil end,
         gear)
-    -- The follow watch depends on the saved loadouts just made (this can run
-    -- late, from a retry): register what it needs now.
-    UpdateRequestEvents()
-    -- A late migration (a login inside an instance): the place check of the
-    -- login found no saved loadouts, so the place is checked again now.
-    if tries > 0 and AutomationLive() then QueueAutoCheck() end
+    -- The follow watch depends on the saved loadouts just made: register what
+    -- it needs now. A late migration (a login inside an instance) is an edit:
+    -- an open page shows them, and the place, checked before there were any,
+    -- is checked again.
+    if late then API._Edited() else UpdateRequestEvents() end
+    if late and AutomationLive() then QueueAutoCheck() end
 end
 
--- At login, once the roster can be read: both Auto-Swap channels off (the old
--- checkbox dropdown allowed it) swapped nothing, and the dropdown has no such
--- choice, so it becomes the Loadout Manager off with both channels back,
--- which swaps nothing either. Then what live automation needs is registered.
-local function Init()
+-- The old data this character still has, brought over while the Loadout
+-- Manager is on: at login, or as it is switched on (loaded: the talent lists
+-- are in by then).
+function Switch.Prepare(loaded)
     -- Raid (Mythic) and Raid (Non-Mythic) are one Raid activity now (owner
     -- 2026-12-03): each bucket's loadouts move over (running it again changes
     -- nothing); a Non-Mythic loadout that lost out to a Mythic one is named.
@@ -3370,12 +3402,23 @@ local function Init()
             end
         end
     end
-    API._MigrateSaved()
+    API._MigrateSaved(loaded)
+end
+
+-- At login, once the roster can be read: both Auto-Swap channels off (the old
+-- checkbox dropdown allowed it) swapped nothing, and the dropdown has no such
+-- choice, so it becomes the Loadout Manager off with both channels back,
+-- which swaps nothing either. Then what live automation needs is registered.
+local function Init()
     if Gen("gearEnabled") == false and Gen("talentEnabled") == false then
         SetGen("enabled", false)
         SetGen("gearEnabled", true)
         SetGen("talentEnabled", true)
     end
+    -- Switched off, nothing runs: no migration, no events, no button.
+    if not Gen("enabled") then return end
+    Switch.Prepare()
+    if API._OnEnabled then API._OnEnabled() end
     NoteActiveLoadout()
     UpdateRequestEvents()
 end

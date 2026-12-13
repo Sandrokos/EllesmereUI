@@ -53,6 +53,47 @@ LM.OnStateChanged = function()
 end
 
 -------------------------------------------------------------------------------
+--  Undo: a loadout action (add, edit, rename, delete, update) is one step over
+--  this character's loadouts and place picks. The id counter stays out (an id
+--  is never handed out twice). A gear set the game saved is its own data: a
+--  step never takes it back, and a write over a set that exists cannot be
+--  undone, so it ends the history instead (_NotifySettingWrite).
+-------------------------------------------------------------------------------
+local UNDO_FIELDS = FOREVER and { "loadouts" } or { "savedLoadouts", "places" }
+local undoRoot = {} -- one table for the session: a step keeps its identity
+local function UndoStores()
+    for _, field in ipairs(UNDO_FIELDS) do
+        local store = EllesmereUI.CharData(field, true)
+        if not store then return nil end
+        undoRoot[field] = store
+    end
+    -- There before the step, so it does not come or go inside one.
+    local saved = undoRoot.savedLoadouts
+    if saved and type(saved.list) ~= "table" then saved.list = {} end
+    return undoRoot
+end
+local UNDO_KEEP = { nextID = true }
+local engineEdited = LM._Edited -- the engine's own, before the page wraps it below
+
+-- Runs fn (a loadout write) as the step label; undoable false: a write the
+-- step cannot take back. Off the page (the talent screen's button) there is
+-- no history to keep: it just runs.
+function LM._UndoStep(label, undoable, fn)
+    local page = ns._loadoutPageRoot
+    if not page or EllesmereUI:GetActiveModule() ~= ADDON_NAME or EllesmereUI:GetActivePage() ~= PAGE_NAME then
+        return fn()
+    end
+    if undoable then
+        EllesmereUI._UndoDo(page, label, nil, UndoStores, engineEdited, fn, UNDO_KEEP)
+        return
+    end
+    local snap = EllesmereUI._SOAttribution(page)
+    fn()
+    EllesmereUI._NotifySettingWrite(page, snap)
+end
+local UndoStep = LM._UndoStep
+
+-------------------------------------------------------------------------------
 --  Text helpers. Widget labels and tooltips are translated where the widgets
 --  draw them; the lines this file writes itself go through L / Lf.
 -------------------------------------------------------------------------------
@@ -678,10 +719,9 @@ do
     -- A saved-loadout write (the dialog, the menu, the talent screen's Save
     -- and Update) builds the page again once, next frame; off the page, its
     -- cached copy goes stale and is built again on the next visit.
-    local engineEdited = LM._Edited
     local queued
     LM._Edited = function(...)
-        if engineEdited then engineEdited(...) end
+        engineEdited(...)
         if queued then return end
         queued = true
         C_Timer.After(0, function()
@@ -745,7 +785,7 @@ do
 
     local function ConfirmDelete(lo)
         local places, defaults = PlaceNames(lo.id)
-        local msg = EllesmereUI.Lf("Delete loadout %s? This cannot be undone.", lo.name)
+        local msg = EllesmereUI.Lf("Delete loadout %s?", lo.name)
         if #places > 0 and #places <= 6 then
             msg = msg .. "\n\n" .. EllesmereUI.Lf("These places fall back to Default: %s.", table.concat(places, ", "))
         elseif #places > 6 then
@@ -757,7 +797,10 @@ do
         EllesmereUI:ShowConfirmPopup({
             title = "Delete Loadout", message = msg,
             confirmText = "Delete", cancelText = "Cancel",
-            onConfirm = function() LM.Saved.Delete(lo.id) end,
+            undoOwnStep = true,
+            onConfirm = function()
+                UndoStep("Delete Loadout", true, function() LM.Saved.Delete(lo.id) end)
+            end,
         })
     end
 
@@ -768,7 +811,9 @@ do
             initialText = lo.name,
             confirmText = "Rename",
             cancelText = "Cancel",
-            onConfirm = function(text) LM.Saved.Rename(lo.id, text) end,
+            onConfirm = function(text)
+                UndoStep("Rename Loadout", true, function() LM.Saved.Rename(lo.id, text) end)
+            end,
         })
     end
 
@@ -1276,6 +1321,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
         return math.abs(y)
     end
 
+    ns._loadoutPageRoot = parent
     WatchPage(parent)
     wipe(tourAnchors)
     if ns._BuildLoadoutChecklist then y = ns._BuildLoadoutChecklist(parent, y) end
@@ -1407,7 +1453,10 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             end
             local acts = {}
             for k in pairs(pend.acts) do acts[k] = true end
-            local ok, why, bucket = LM.AddLoadout(GearPick(), talent, acts)
+            local ok, why, bucket
+            UndoStep("Add Loadout", true, function()
+                ok, why, bucket = LM.AddLoadout(GearPick(), talent, acts)
+            end)
             if not ok then
                 if why == "noacts" then
                     CardPulse(actDD)
@@ -1448,7 +1497,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             icon:SetTexture((lo.gear and gearIcons[lo.gear]) or 134400)
 
             local del = EllesmereUI.BuildInlineButton(row, "Delete", function()
-                LM.DeleteLoadout(bucket, index)
+                UndoStep("Delete Loadout", true, function() LM.DeleteLoadout(bucket, index) end)
                 Refresh(true)
             end, { width = 70, tip = "Delete this loadout." })
 
@@ -1545,8 +1594,9 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
                         message = EllesmereUI.Lf("Delete all %1$d loadouts for %2$s?", #list, display),
                         confirmText = "Delete",
                         cancelText = "Cancel",
+                        undoOwnStep = true,
                         onConfirm = function()
-                            LM.ClearBucket(key)
+                            UndoStep("Delete Loadouts", true, function() LM.ClearBucket(key) end)
                             cardOpen[key] = nil
                             Refresh(true)
                         end,
