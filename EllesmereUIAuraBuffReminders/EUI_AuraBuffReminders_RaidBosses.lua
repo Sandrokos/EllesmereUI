@@ -220,9 +220,7 @@ local function Close(why)
     if not picker or not picker:IsShown() then return end
     local opts = pickerOpts
     pickerOpts = nil
-    picker._closing = true
     picker:Hide()
-    picker._closing = nil
     if why and opts and opts.onDismiss then opts.onDismiss(why) end
 end
 
@@ -283,17 +281,16 @@ local function EnsurePicker()
     picker._later._lbl:SetText(EllesmereUI.L("Not now"))
     picker._later:SetScript("OnClick", function() Close("user") end)
 
-    -- Escape closes it as Not now; combat closes it without holding.
-    tinsert(UISpecialFrames, "EUILoadoutRaidPicker")
+    -- Escape closes it as Not now (Close empties pickerOpts first, so only a
+    -- hide from outside dismisses here); combat closes it without holding.
     picker:SetScript("OnHide", function(self)
         -- Hiding UIParent (Alt+Z, a cinematic) hides it too but closes nothing.
         if self:IsShown() then return end
-        if not self._closing then
-            local opts = pickerOpts
-            pickerOpts = nil
-            if opts and opts.onDismiss then opts.onDismiss("user") end
-        end
+        local opts = pickerOpts
+        pickerOpts = nil
+        if opts and opts.onDismiss then opts.onDismiss("user") end
     end)
+    EllesmereUI.RegisterEscapeClose(picker)
     picker:RegisterEvent("PLAYER_REGEN_DISABLED")
     picker:SetScript("OnEvent", function() Close("combat") end)
     return picker
@@ -333,4 +330,3 @@ end
 -- Closes an open picker without a callback.
 function RB.ClosePicker() Close(nil) end
 
-function RB.PickerShown() return picker ~= nil and picker:IsShown() end

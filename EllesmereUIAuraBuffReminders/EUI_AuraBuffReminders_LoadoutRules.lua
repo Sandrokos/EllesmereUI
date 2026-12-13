@@ -9,17 +9,6 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 local _, ns = ...
 local R = {}
 
--- What a talent loadout becoming active does with its linked gear set.
--- o.by: who made it active: "manager" (the Loadout Manager's own swap for a
--- place), "player" (the talent panel or anything else) or "spec" (the player
--- changed spec). o.placeGear: the gear set the place's loadout names, if
--- any. A place that names gear keeps it; anything else wears the link.
-function R.TalentGearAction(o)
-    if not o.followOn or not o.linkedGear then return "none" end
-    if o.by == "manager" and o.placeGear then return "none" end
-    return "equip"
-end
-
 -- How a place check swaps: "none" when nothing would change, "ask" after the
 -- player picked their own loadout here (never undone without a Yes) or in
 -- Ask Before Swap, else "auto".
@@ -36,42 +25,6 @@ function R.IsRealChange(lastActive, specID, configID)
     local last = lastActive[specID]
     if last == nil then return false end
     return last ~= configID
-end
-
-local function Norm(name)
-    return type(name) == "string" and name:match("^%s*(.-)%s*$"):lower() or nil
-end
-
--- How many others use a gear set: the other talent loadouts linked to it and
--- the place loadouts (in any bucket) that name it. Names compare trimmed and
--- case-insensitive, as the Equipment Manager's do.
-function R.SetUsers(talentGear, buckets, setName, exceptConfigID)
-    local want = Norm(setName)
-    if not want then return 0 end
-    local n = 0
-    for configID, name in pairs(talentGear) do
-        if configID ~= exceptConfigID and Norm(name) == want then n = n + 1 end
-    end
-    for _, list in pairs(buckets) do
-        if type(list) == "table" then
-            for i = 1, #list do
-                if Norm(list[i].gear) == want then n = n + 1 end
-            end
-        end
-    end
-    return n
-end
-
--- Drops the links of talent loadouts that no longer exist. isLive(configID)
--- answers true, false, or nil while it cannot tell (the link stays).
--- Returns how many went.
-function R.PruneLinks(talentGear, isLive)
-    local dead = {}
-    for configID in pairs(talentGear) do
-        if isLive(configID) == false then dead[#dead + 1] = configID end
-    end
-    for i = 1, #dead do talentGear[dead[i]] = nil end
-    return #dead
 end
 
 -- Whether a saved talent loadout still exists, from every spec's list of
@@ -272,40 +225,6 @@ function R.RuneRows(nodes)
     return rows
 end
 
--- The tab's talent loadout table (owner 2026-12-07). A talent loadout is
--- tracked while it has a gear link or saved runes.
-function R.IsTracked(hasGear, hasRunes)
-    return (hasGear or hasRunes) and true or false
-end
-
--- The place loadouts that name a talent loadout: { { bucket, index, acts } },
--- by bucket key (numbers first, ascending) then index.
-function R.TalentUsers(buckets, configID)
-    local users = {}
-    configID = tonumber(configID)
-    if type(buckets) ~= "table" or not configID then return users end
-    local keys = {}
-    for key in pairs(buckets) do keys[#keys + 1] = key end
-    table.sort(keys, function(a, b)
-        local na, nb = tonumber(a), tonumber(b)
-        if na and nb then return na < nb end
-        if na or nb then return na ~= nil end
-        return tostring(a) < tostring(b)
-    end)
-    for _, key in ipairs(keys) do
-        local list = buckets[key]
-        if type(list) == "table" then
-            for i, lo in ipairs(list) do
-                local talent = type(lo) == "table" and lo.talent
-                if type(talent) == "table" and tonumber(talent.configID) == configID then
-                    users[#users + 1] = { bucket = key, index = i, acts = lo.acts }
-                end
-            end
-        end
-    end
-    return users
-end
-
 -- What Switch does: "combat" (nothing, in combat), "active" (nothing, it is
 -- on), "spec" (change spec first) or "load" (load the loadout).
 function R.SwitchStep(o)
@@ -330,8 +249,6 @@ function R.SwitchCastStep(o)
     return "none"
 end
 
--- A spec event while Switch waits: "load" (its spec landed), "drop" (another
--- spec did) or "wait" (no change yet, or the spec is unknown).
 -- Whether a swap request may run: never with the Loadout Manager off; a
 -- Switch pick (manual) always, being the player's own; Gear Follows Talents
 -- on its own switch (followOn); any other on its Auto-Swap channel.
@@ -354,7 +271,7 @@ end
 -- change the game can take it and never do it (trace 2026-12-07). Each later
 -- talent event sends it again: "send", "wait", or "fail" once sent max times.
 function R.LoadResend(o)
-    if not o.event or o.cast or o.busy or o.matches then return "wait" end
+    if o.cast or o.busy or o.matches then return "wait" end
     return o.sends < o.max and "send" or "fail"
 end
 
@@ -383,14 +300,6 @@ function R.SpecLandFollows(o)
     return not (o.by == "spec" and o.switching)
 end
 
--- A talent load that finds its loadout already in place: a Switch pick
--- (manual) still has its linked gear follow, since the spec change that
--- landed on it held that gear back for the pick. An automatic swap brings
--- its own gear.
-function R.AppliedPickFollows(o)
-    return o.manual == true
-end
-
 -- Switch across specs: the spec landed with the picked loadout already
 -- selected (the spec's own last loadout), so there is no load to wait for;
 -- only its gear (and runes) follow.
@@ -404,15 +313,6 @@ end
 function R.MigrateReady(o)
     if (o.specs or 0) == 0 or o.current == nil then return false end
     return not o.unknown or o.loaded == true
-end
-
--- The switching panel once Switch's spec event is read: "talents" while the
--- pick loads (kept up from the spec change through the talent load, as
--- LoadoutLocker's prompt is), "spec" while the spec still changes, nil to hide.
-function R.SpecLandPanel(step)
-    if step == "load" then return "talents" end
-    if step == "wait" then return "spec" end
-    return nil
 end
 
 -- A delve: a scenario at the Delves difficulty, or one the game reports in
@@ -530,7 +430,7 @@ function R.MigrateToSaved(o)
                 local item = bucket[i]
                 local talent = type(item) == "table" and type(item.talent) == "table" and item.talent or nil
                 local configID = talent and tonumber(talent.configID) or nil
-                -- A talents-only pick wore its talents' gear link (R.TalentGearAction):
+                -- A talents-only pick wore its talents' gear link:
                 -- the link is its gear. A pick that names gear keeps its own.
                 local gear = item and item.gear
                 if gear == nil and configID then gear = talentGear[configID] end
@@ -710,6 +610,8 @@ function R.PageTourSteps(forever)
     }
 end
 
+-- A spec event while Switch waits: "load" (its spec landed), "drop" (another
+-- spec did) or "wait" (no change yet, or the spec is unknown).
 function R.SwitchOnSpec(o)
     local cur = o.currentSpecID
     if cur == nil or cur == o.fromSpecID then return "wait" end

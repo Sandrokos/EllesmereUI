@@ -9,7 +9,7 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 --  it have their own pick), then the category's table: its Default row, then
 --  one row per place (a raid's bosses each have their own). Each row has one
 --  picker: Default (its Default row's loadout, shown grey) or a saved loadout
---  (LM.Saved). ns._LoadoutPlaceRow builds one row.
+--  (LM.Saved). PlaceRow builds one row.
 -------------------------------------------------------------------------------
 local ADDON_NAME = "EllesmereUIAuraBuffReminders"
 local ns = EllesmereUI._ModuleNS[ADDON_NAME]
@@ -37,52 +37,18 @@ local function Refresh(force) EllesmereUI:RefreshPage(force and true or nil) end
 local ROW_H, HEAD_H, SUB_H, CTRL_H, SIDE_PAD, INDENT = 40, 22, 30, 46, 20, 20
 local PICK_W, SHOW_W, SEG_W, SEG_H = 300, 180, 110, 26
 
-local function Text(parent, size, r, g, b, a)
-    local fs = parent:CreateFontString(nil, "OVERLAY")
-    fs:SetFont(EllesmereUI.GetFontPath("auraBuff") or EllesmereUI.EXPRESSWAY, size,
-        EllesmereUI.GetFontOutlineFlag("auraBuff"))
-    fs:SetTextColor(r, g, b, a)
-    fs:SetJustifyH("LEFT")
-    fs:SetWordWrap(false)
-    fs:SetMaxLines(1)
-    return fs
-end
-
-local function SpecIcon(specID)
-    if not specID or not GetSpecializationInfoByID then return nil end
-    return (select(4, GetSpecializationInfoByID(specID)))
-end
+local Text, SpecIcon = ns.CardText, ns.SpecIcon
 
 -------------------------------------------------------------------------------
---  The loadouts the pickers offer, read again once per frame: grouped by
---  spec (SL.List's order, your spec first), gear-only loadouts last.
+--  The loadouts the pickers offer, read again once per frame, grouped
+--  by spec (ns.LoadoutGroups).
 -------------------------------------------------------------------------------
 local choices, choicesAt
 local function Choices()
     local now = GetTime()
     if choices and choicesAt == now then return choices end
     choicesAt = now
-    local groups, byKey = {}, {}
-    for _, lo in ipairs(LM.Saved.List() or {}) do
-        local key = lo.specID or ANY
-        local g = byKey[key]
-        if not g then
-            g = { key = key, rows = {} }
-            byKey[key] = g
-            groups[#groups + 1] = g
-        end
-        g.rows[#g.rows + 1] = lo
-    end
-    local current = LM.GetCurrentSpecID()
-    for i, g in ipairs(groups) do
-        if g.key == current and i > 1 then
-            table.remove(groups, i)
-            table.insert(groups, 1, g)
-            break
-        end
-    end
-    local setIcons = {}
-    for _, s in ipairs(LM.ListEquipmentSets()) do setIcons[s.name] = s.icon end
+    local groups, setIcons = ns.LoadoutGroups(LM.Saved.List() or {})
     choices = { groups = groups, setIcons = setIcons }
     return choices
 end
@@ -102,7 +68,7 @@ end
 --  A place row's first choice is "Default (<its Default's loadout>)"; a place
 --  with no Default (Other, older raids) offers None. Returns y below the row.
 -------------------------------------------------------------------------------
-function ns._LoadoutPlaceRow(parent, y, act, label, opts)
+local function PlaceRow(parent, y, act, label, opts)
     opts = opts or {}
     local SL = LM.Saved
     local c = Choices()
@@ -366,7 +332,7 @@ function ns._BuildLoadoutCategory(parent, y)
 
     local function Row(label, act, isDefault, indent)
         shade = not shade
-        y = ns._LoadoutPlaceRow(parent, y, act, label,
+        y = PlaceRow(parent, y, act, label,
             { isDefault = isDefault, indent = indent, shade = shade, first = first })
         first = false
     end

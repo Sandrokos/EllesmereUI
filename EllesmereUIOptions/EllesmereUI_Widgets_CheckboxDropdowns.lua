@@ -313,8 +313,8 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
     -- and the ones a layout leaves unused are hidden.
     local menuStale
     -- Opt-in folding sections: a header with item.collapsible opens and closes
-    -- the rows under it, up to the next header that is collapsible or not
-    -- indented, all but those marked item.keepVisible (a group's "All" entry).
+    -- the rows under it, up to the next header, all but those marked
+    -- item.keepVisible (a group's "All" entry).
     -- Sections start folded; opts.openSections (open ones by header label)
     -- keeps them across builds, else the dropdown keeps its own.
     local openSections = opts.openSections or {}
@@ -324,7 +324,7 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
     local function FoldedRows()
         local folded, counts, inFold, section = {}, {}, false, nil
         for _, item in ipairs(items) do
-            if item.isHeader and (item.collapsible or not item.indent or item.indent == 0) then
+            if item.isHeader then
                 inFold, section = false, nil
             end
             if section and not item.keepVisible and not item.isTopAction then
@@ -763,8 +763,6 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
                 hdr:SetPoint("TOPRIGHT", child, "TOPRIGHT", -1, yOff)
                 hdr:SetFrameLevel(menu:GetFrameLevel() + 2)
                 local hdrLine = hdr._line
-                -- Opt-in nesting (item.indent, px): a group inside the one above.
-                hdr._lbl:SetPoint("LEFT", hdr, "LEFT", 10 + (item.indent or 0), 0)
                 hdr._lbl:SetText(EllesmereUI.L(item.label))
                 -- Opt-in right caption (item.rightLabel): labels the hide-lane column on dual menus.
                 if item.rightLabel then
@@ -914,16 +912,6 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
             row:SetFrameLevel(menu:GetFrameLevel() + 2)
             row._isLocked = nil
             local box, boxBrd, chk = row._box, row._boxBrd, row._chk
-            -- Opt-in nesting (item.indent, px): the row's first part moves in;
-            -- set on every use, since rows are pooled.
-            local indent = 10 + (item.indent or 0)
-            if box then
-                box:SetPoint("LEFT", row, "LEFT", indent, 0)
-            elseif row._ico then
-                row._ico:SetPoint("LEFT", row, "LEFT", indent, 0)
-            else
-                row._lbl:SetPoint("LEFT", row, "LEFT", indent, 0)
-            end
             if chk then
                 chk:SetColorTexture(EllesmereUI.ELLESMERE_GREEN.r, EllesmereUI.ELLESMERE_GREEN.g, EllesmereUI.ELLESMERE_GREEN.b, 1)
                 box:SetScript("OnEnter", nil)

@@ -38,15 +38,7 @@ local TEXTS = {
     addLoadout = { "Add a loadout", "Pick activities, a gear set and a talent loadout, then press Add Loadout.", nil },
 }
 
-local function Text(parent, size, r, g, b, a)
-    local fs = parent:CreateFontString(nil, "OVERLAY")
-    fs:ClearAllPoints()
-    fs:SetFont(EllesmereUI.GetFontPath("auraBuff") or EllesmereUI.EXPRESSWAY, size,
-        EllesmereUI.GetFontOutlineFlag("auraBuff"))
-    fs:SetTextColor(r, g, b, a)
-    fs:SetJustifyH("LEFT")
-    return fs
-end
+local Text = ns.CardText
 
 local function Refresh() EllesmereUI:RefreshPage(true) end
 

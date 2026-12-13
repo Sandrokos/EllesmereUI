@@ -48,29 +48,10 @@ end
 local function ActiveConfig()
     local spec = LM.GetCurrentSpecID()
     if not spec then return nil, "noloadout" end
-    local ok, configID = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, spec)
-    configID = ok and configID or nil
+    local configID = LM.ActiveTalentConfig(spec)
     if StarterActive(configID) then return nil, "starter" end
     if not configID then return nil, "noloadout" end
     return configID, spec
-end
-
-local function ConfigName(configID)
-    local ok, info = pcall(C_Traits.GetConfigInfo, configID)
-    return ok and info and info.name or nil
-end
-
--- The spec whose saved talent loadouts hold configID, or nil.
-local function ConfigSpec(configID)
-    for _, spec in ipairs(LM.GetSpecList()) do
-        local ok, ids = pcall(C_ClassTalents.GetConfigIDsBySpecID, spec.id)
-        if ok and type(ids) == "table" then
-            for i = 1, #ids do
-                if ids[i] == configID then return spec.id end
-            end
-        end
-    end
-    return nil
 end
 
 -- The runes on now, or nil while the Omnium Folio is locked (a locked
@@ -78,19 +59,6 @@ end
 local function CaptureRunes()
     if not (ns.Folio and ns.Folio.ConfigID and ns.Folio.ConfigID()) then return nil end
     return ns.Folio.Capture() or {}
-end
-
--- A gear set of that name exists (the Equipment Manager ignores case).
-local function SetExists(name)
-    if type(name) ~= "string" or name == "" then return false end
-    local ok, ids = pcall(C_EquipmentSet.GetEquipmentSetIDs)
-    if not ok or type(ids) ~= "table" then return false end
-    local wanted = name:lower()
-    for _, setID in ipairs(ids) do
-        local setName = C_EquipmentSet.GetEquipmentSetInfo(setID)
-        if setName and setName:lower() == wanted then return true end
-    end
-    return false
 end
 
 -- -----------------------------------------------------------------------------
@@ -143,18 +111,6 @@ local function UpdateInto(lo)
     if why == "missing" then return UpdateAsNew(lo) end
     if not ok then return Fail(why) end
     FinishUpdate(lo, lo.gear, false)
-end
-
--- The names of the other loadouts on gear set gear, for the shared-set prompt.
-local function OtherUserNames(gear, exceptID)
-    local names = {}
-    local wanted = gear:lower()
-    for _, lo in ipairs(SL.List() or {}) do
-        if lo.id ~= exceptID and type(lo.gear) == "string" and lo.gear:lower() == wanted then
-            names[#names + 1] = tostring(lo.name)
-        end
-    end
-    return table.concat(names, ", ")
 end
 
 -- The shared-set prompt: Cancel / Update Gear Set / Create New Gear Set.
@@ -216,12 +172,13 @@ local function BuildSharedPrompt()
     return s
 end
 
-local function ShowSharedPrompt(lo, onPick)
+-- users: the names of the other loadouts on the set.
+local function ShowSharedPrompt(lo, users, onPick)
     local s = BuildSharedPrompt()
     if EllesmereUI.HideWidgetTooltip then EllesmereUI.HideWidgetTooltip() end
     s.title:SetText(EllesmereUI.Lf("Gear set %s is shared", lo.gear))
     s.body:SetText(EllesmereUI.Lf("%s also uses it. Update the shared set, or create a new set for %s only?",
-        OtherUserNames(lo.gear, lo.id), lo.name))
+        table.concat(users, ", "), lo.name))
     for _, btn in pairs(s.buttons) do btn._resetAnim() end
     s.onPick = onPick
     local textH = math.ceil(s.title:GetStringHeight() or 16) + 10 + math.ceil(s.body:GetStringHeight() or 30)
@@ -237,11 +194,12 @@ function LM.UpdateLoadout(id)
     local lo = SL.Get(id)
     if not lo then return end
     if InCombatLockdown() then return Fail("combat") end
-    local gear = SetExists(lo.gear) and lo.gear or nil
-    local mode = R.GearUpdateMode(gear, gear and SL.SetUsers(gear, lo.id) or 0)
+    local gear = SL.SetIDByName(lo.gear) and lo.gear or nil
+    local users = SL.SetUsers(gear, lo.id)
+    local mode = R.GearUpdateMode(gear, #users)
     if mode == "new" then return UpdateAsNew(lo) end
     if mode == "silent" then return UpdateInto(lo) end
-    ShowSharedPrompt(lo, function(pick)
+    ShowSharedPrompt(lo, users, function(pick)
         -- The loadout may have changed while the prompt was up.
         local now = SL.Get(id)
         if not now then return end
@@ -276,20 +234,12 @@ local function SaveNew(configID, specID, talentName, name)
     Print(msg, "info")
 end
 
--- What the button and /elm save do for the selected talents (configID: a
--- saved talent loadout, the selected one by default): no loadout on them
--- saves one; one updates it; several open a menu to choose (owner; /elm
--- save has none, so the menu opens at the cursor).
-function LM.PromptSaveLoadout(configID, owner)
-    local specID, why
-    configID = tonumber(configID)
-    if configID then
-        specID = ConfigSpec(configID)
-    else
-        configID, why = ActiveConfig()
-        if not configID then return Fail(why) end
-        specID = why
-    end
+-- What the button and /elm save do for the selected talents: no loadout on
+-- them saves one; one updates it; several open a menu to choose (owner; /elm
+-- save has no button, so the menu opens at the cursor).
+function LM.PromptSaveLoadout(owner)
+    local configID, specID = ActiveConfig()
+    if not configID then return Fail(specID) end
     if InCombatLockdown() then return Fail("combat") end
     local ids = SL.OnConfig(configID) or {}
     if #ids == 1 then return LM.UpdateLoadout(ids[1]) end
@@ -305,7 +255,7 @@ function LM.PromptSaveLoadout(configID, owner)
         end
         return
     end
-    local talentName = ConfigName(configID)
+    local talentName = LM.ConfigName(configID)
     EllesmereUI:ShowInputPopup({
         title = "Save Loadout",
         message = EllesmereUI.L("Saves these talents, the runes you have on and what you wear as a new gear set."),
@@ -373,7 +323,7 @@ local function CreateButton()
         eg.r, eg.g, eg.b, 0.95,                         1, 1, 1, 1,
     }
     local _, _, label = EllesmereUI.MakeStyledButton(button, "Save Loadout", 12, ACCENT, function()
-        LM.PromptSaveLoadout(nil, button)
+        LM.PromptSaveLoadout(button)
     end)
     if label then label:SetWordWrap(false) end
     buttonLabel = label
@@ -411,7 +361,7 @@ function LM._OnEnabled()
     if not button then return end
     button:SetShown(on)
     watcher:UnregisterAllEvents()
-    if on and button:GetParent():IsShown() then
+    if on and button:GetParent():IsVisible() then
         for _, event in ipairs(WATCH_EVENTS) do watcher:RegisterEvent(event) end
     end
     UpdateButton()

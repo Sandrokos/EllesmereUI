@@ -11,7 +11,8 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 --  Talent Reminders tab's layout. It also exports what the Talent Reminders
 --  tab shares with it: the Activities checklist (ns.BuildActivityChecklist,
 --  ns.ActivityKeys) and the card pieces (ns.CardPulse, CardGlyph, CardRow,
---  CardClassTitle).
+--  CardClassTitle), and with its other loadout files CardText, SpecIcon and
+--  LoadoutGroups.
 --  The runtime (EUI_AuraBuffReminders_Loadouts.lua) owns the loadouts and the
 --  swaps; this file drives it through ns.Loadouts and builds the tab for the
 --  page's buildPage (ns._BuildLoadoutPage).
@@ -103,7 +104,6 @@ local function Grey(text) return DIM .. tostring(text) .. "|r" end
 local function Red(text) return BAD .. tostring(text) .. "|r" end
 
 local ALL_MPLUS = "__allmplus"
-local ALL_RAIDS = "__allraids"
 local NONE = "__none__"
 
 -- Retail's grouped activities: each group's key prefix, its places and the
@@ -123,7 +123,6 @@ local GROUPS = {
 local GROUP_BY_ALL = {}
 for _, g in ipairs(GROUPS) do GROUP_BY_ALL[g.all] = g end
 local RAID_KEYS = { "raid", "raidold" }
-local BOSS_INDENT = 14 -- a season raid's bosses sit inside the Raids group
 local OTHER_KEYS = { "tw", "delve", "world" }
 
 -- A loadout's gear and talents ("M+ Gear + AoE Build"); a missing set or
@@ -176,37 +175,8 @@ local function GroupText(out, acts, g, skip)
     for _, name in ipairs(others) do out[#out + 1] = name end
 end
 
--- Per-boss raid loadouts (retail, owner 2026-12-03): every boss activity of
--- this season's raids, in the list's and the journal's order.
-local function BossKeys()
-    local keys = {}
-    for _, raid in ipairs(LM.SeasonRaids()) do
-        for _, b in ipairs(LM.RaidBosses(raid.id)) do keys[#keys + 1] = LM.BossAct(raid.id, b.encounterID) end
-    end
-    return keys
-end
-
--- The bosses a loadout holds by name in journal order, then any the journal
--- has not named yet. None under All Raids, which covers them.
-local function BossText(out, acts)
-    if acts.raid then return end
-    local seen = {}
-    for _, key in ipairs(BossKeys()) do
-        seen[key] = true
-        if acts[key] then out[#out + 1] = LM.ActivityLabel(key) end
-    end
-    local others = {}
-    for key in pairs(acts) do
-        if not seen[key] and type(key) == "string" and key:sub(1, 3) == "rb:" then
-            others[#others + 1] = LM.ActivityLabel(key)
-        end
-    end
-    table.sort(others)
-    for _, name in ipairs(others) do out[#out + 1] = name end
-end
-
 -- A loadout's activities in the tab's order: the season's dungeons, the
--- raids and their bosses, the arenas, the battlegrounds, then the rest (skip:
+-- raids, the arenas, the battlegrounds, then the rest (skip:
 -- as GroupText's).
 local function ActivitiesText(acts, skip)
     local out = {}
@@ -220,7 +190,6 @@ local function ActivitiesText(acts, skip)
     else
         GroupText(out, acts, GROUPS[1], skip)
         Keys(RAID_KEYS)
-        BossText(out, acts)
         GroupText(out, acts, GROUPS[2], skip)
         GroupText(out, acts, GROUPS[3], skip)
         Keys(OTHER_KEYS)
@@ -396,7 +365,25 @@ local function CardClassTitle(tile, class)
     end
 end
 
+-- One line of the tab's own text, left-aligned; the caller places it.
+local function CardText(parent, size, r, g, b, a)
+    local fs = parent:CreateFontString(nil, "OVERLAY")
+    fs:SetFont(EllesmereUI.GetFontPath("auraBuff") or EllesmereUI.EXPRESSWAY, size,
+        EllesmereUI.GetFontOutlineFlag("auraBuff"))
+    fs:SetTextColor(r, g, b, a)
+    fs:SetJustifyH("LEFT")
+    fs:SetWordWrap(false)
+    fs:SetMaxLines(1)
+    return fs
+end
+
+-- A spec's icon, or nil.
+local function SpecIcon(specID)
+    return specID and GetSpecializationInfoByID and select(4, GetSpecializationInfoByID(specID)) or nil
+end
+
 ns.CardPulse, ns.CardGlyph, ns.CardRow, ns.CardClassTitle = CardPulse, CardGlyph, CardRow, CardClassTitle
+ns.CardText, ns.SpecIcon = CardText, SpecIcon
 
 -------------------------------------------------------------------------------
 --  The Activities checklist. The items are read again on every open: which
@@ -404,7 +391,6 @@ ns.CardPulse, ns.CardGlyph, ns.CardRow, ns.CardClassTitle = CardPulse, CardGlyph
 -------------------------------------------------------------------------------
 local ACTIVITY_TIPS = {
     raid    = "This season's raids on every difficulty, every boss included.",
-    raidold = "Every other raid, on any difficulty.",
     tw      = "Timewalking dungeons and raids.",
     world   = "Applies when you leave an instance.",
     riding  = "Gear only. Worn while mounted in the open world.",
@@ -449,8 +435,6 @@ local openSections = {}
 --    dim(key) -> bool, dimTooltip(key)  a row resting dimmed, still clickable
 --    top = { { label = , onClick = }, ... }  actions above the list
 --    mplusTip  the Mythic+ Dungeons header's tooltip
---    bosses  list each season raid's bosses under Raids (retail; the
---      Loadout Manager's add row only: Talent Reminders have no bosses)
 --    maxVisible (14), emptyLabel ("Select Activities")
 --    undo (false: a draft nothing saves yet), undoDeep + undoAfter: the
 --      checklist's undo (EllesmereUI.BuildVisOptsCBDropdown). Without undoDeep
@@ -466,39 +450,7 @@ local function BuildActivityChecklist(parent, w, level, spec)
         end
         return keys
     end
-    -- All Raids is the season raids' own activity ("raid"), which covers every
-    -- boss holding no loadout of its own: a boss reads ticked while the loadout
-    -- covers it. Unticking one under All Raids leaves All Raids and names the
-    -- others; naming every boss is All Raids again.
-    local function RaidBosses()
-        local keys = {}
-        if spec.bosses and not FOREVER then
-            for _, k in ipairs(BossKeys()) do
-                if not Locked(k) then keys[#keys + 1] = k end
-            end
-        end
-        return keys
-    end
-    local function IsBoss(key) return spec.bosses and LM.IsBossAct(key) end
-    local function SetBoss(key, on)
-        local bosses = RaidBosses()
-        if not on and spec.get("raid") and not Locked("raid") then
-            spec.set("raid", false)
-            for _, k in ipairs(bosses) do spec.set(k, true) end
-        end
-        spec.set(key, on)
-        if not on or Locked("raid") then return end
-        for _, k in ipairs(bosses) do
-            if not spec.get(k) then return end
-        end
-        spec.set("raid", true)
-        for _, k in ipairs(bosses) do spec.set(k, false) end
-    end
     local function Get(key)
-        if key == ALL_RAIDS then return spec.get("raid") and true or false end
-        if IsBoss(key) then
-            return (spec.get(key) or (spec.get("raid") and not Locked(key))) and true or false
-        end
         local g = GROUP_BY_ALL[key]
         if not g then return spec.get(key) and true or false end
         local keys = Unlocked(g)
@@ -508,13 +460,6 @@ local function BuildActivityChecklist(parent, w, level, spec)
         return #keys > 0
     end
     local function Set(key, on)
-        if key == ALL_RAIDS then
-            if Locked("raid") then return end
-            spec.set("raid", on)
-            for _, k in ipairs(RaidBosses()) do spec.set(k, false) end
-            return
-        end
-        if IsBoss(key) then SetBoss(key, on) return end
         local g = GROUP_BY_ALL[key]
         if not g then spec.set(key, on) return end
         for _, k in ipairs(Unlocked(g)) do spec.set(k, on) end
@@ -557,25 +502,10 @@ local function BuildActivityChecklist(parent, w, level, spec)
             for _, e in ipairs(g.list()) do items[#items + 1] = Item(g.prefix .. e.id, e.name) end
         end
         Group(GROUPS[1], "Mythic+ Dungeons", spec.mplusTip or "On Mythic and in keys. Normal and Heroic runs swap nothing.")
-        -- Raids (owner 2026-12-07): All Raids, then (the Loadout Manager's own
-        -- list) each season raid's bosses nested under its name. Old Raids
-        -- left the list; a loadout that holds it keeps it.
-        items[#items + 1] = { isHeader = true, label = "Raids", collapsible = spec.bosses or nil }
-        local allRaids = Item("raid", LM.ActivityLabel("raid"))
-        allRaids.key, allRaids.excludeFromSummaryFn, allRaids.keepVisible = ALL_RAIDS, True, true
-        items[#items + 1] = allRaids
-        if spec.bosses then
-            for _, raid in ipairs(LM.SeasonRaids()) do
-                local bosses = LM.RaidBosses(raid.id)
-                items[#items + 1] = { isHeader = true, label = raid.name, indent = BOSS_INDENT,
-                    tooltip = #bosses == 0 and "Its bosses show once the Encounter Journal has loaded them." or nil }
-                for _, b in ipairs(bosses) do
-                    local item = Item(LM.BossAct(raid.id, b.encounterID), b.name, "Only this boss.")
-                    item.indent = BOSS_INDENT
-                    items[#items + 1] = item
-                end
-            end
-        end
+        -- Raids: All Raids only. Old Raids left the list (owner 2026-12-07); a
+        -- loadout that holds it keeps it.
+        items[#items + 1] = { isHeader = true, label = "Raids" }
+        items[#items + 1] = Item("raid", LM.ActivityLabel("raid"))
         Group(GROUPS[2], "Arenas")
         Group(GROUPS[3], "Battlegrounds")
         items[#items + 1] = { isHeader = true, label = "Other" }
@@ -587,11 +517,6 @@ local function BuildActivityChecklist(parent, w, level, spec)
         local set = {}
         for _, k in ipairs(ActivityKeys()) do
             if spec.get(k) then set[k] = true end
-        end
-        if spec.bosses and not FOREVER then
-            for _, k in ipairs(BossKeys()) do
-                if spec.get(k) then set[k] = true end
-            end
         end
         if not next(set) then return nil end
         return ActivitiesText(set, Locked)
@@ -693,7 +618,6 @@ local function BuildRunesCell(row, lo, fromRight)
     EllesmereUI.RegisterWidgetRefresh(Paint)
     return cell
 end
-ns.BuildRunesCell, ns.RunesCellWidth = BuildRunesCell, RUNES_W
 
 -------------------------------------------------------------------------------
 --  LOADOUTS (retail, owner 2026-12-09): the saved loadouts (LM.Saved),
@@ -856,13 +780,7 @@ do
     end
 
     local function Text(row, size, x, w, r, g, b, a)
-        local fs = row:CreateFontString(nil, "OVERLAY")
-        fs:SetFont(EllesmereUI.GetFontPath("auraBuff") or EllesmereUI.EXPRESSWAY, size,
-            EllesmereUI.GetFontOutlineFlag("auraBuff"))
-        fs:SetTextColor(r, g, b, a)
-        fs:SetJustifyH("LEFT")
-        fs:SetWordWrap(false)
-        fs:SetMaxLines(1)
+        local fs = CardText(row, size, r, g, b, a)
         fs:SetPoint("LEFT", row, "RIGHT", -x, 0)
         if w then fs:SetWidth(w) end
         return fs
@@ -980,22 +898,48 @@ do
     local function SpecHeader(parent, key, count, y)
         local row = CardRow(parent, y, SPEC_H, false)
         local x = SIDE_PAD
-        if key ~= ANY and GetSpecializationInfoByID then
-            local icon = select(4, GetSpecializationInfoByID(key))
-            if icon then
-                local tex = row:CreateTexture(nil, "ARTWORK")
-                tex:SetSize(18, 18)
-                tex:SetPoint("LEFT", row, "LEFT", x, 0)
-                tex:SetTexture(icon)
-                tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-                x = x + 26
-            end
+        local icon = key ~= ANY and SpecIcon(key)
+        if icon then
+            local tex = row:CreateTexture(nil, "ARTWORK")
+            tex:SetSize(18, 18)
+            tex:SetPoint("LEFT", row, "LEFT", x, 0)
+            tex:SetTexture(icon)
+            tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            x = x + 26
         end
         local name = key == ANY and EllesmereUI.L("Any spec") or tostring(LM.SpecName(key) or key)
         local fs = Text(row, 13, 0, nil, 1, 1, 1, 0.95)
         fs:ClearAllPoints()
         fs:SetPoint("LEFT", row, "LEFT", x, 0)
         fs:SetText(name .. "  " .. Grey(count == 1 and EllesmereUI.L("1 loadout") or EllesmereUI.Lf("%d loadouts", count)))
+    end
+
+    -- Saved loadouts by spec ({ key = spec ID or "any", rows }, in SL.List's
+    -- order: the spec order, gear-only last), your spec first; and each gear
+    -- set's icon by name.
+    function ns.LoadoutGroups(list)
+        local groups, byKey = {}, {}
+        for _, lo in ipairs(list) do
+            local key = lo.specID or ANY
+            local g = byKey[key]
+            if not g then
+                g = { key = key, rows = {} }
+                byKey[key] = g
+                groups[#groups + 1] = g
+            end
+            g.rows[#g.rows + 1] = lo
+        end
+        local current = LM.GetCurrentSpecID()
+        for i, g in ipairs(groups) do
+            if g.key == current and i > 1 then
+                table.remove(groups, i)
+                table.insert(groups, 1, g)
+                break
+            end
+        end
+        local setIcons = {}
+        for _, set in ipairs(LM.ListEquipmentSets()) do setIcons[set.name] = set.icon end
+        return groups, setIcons
     end
 
     -- The LOADOUTS section's body.
@@ -1026,30 +970,7 @@ do
         Caption("Gear Set", GEAR_X)
         y = y - HEAD_H
 
-        -- By spec (SL.List's order: the spec order, gear-only last), your spec first.
-        local groups, byKey = {}, {}
-        for _, lo in ipairs(list) do
-            local key = lo.specID or ANY
-            local g = byKey[key]
-            if not g then
-                g = { key = key, rows = {} }
-                byKey[key] = g
-                groups[#groups + 1] = g
-            end
-            g.rows[#g.rows + 1] = lo
-        end
-        local current = LM.GetCurrentSpecID()
-        for i, g in ipairs(groups) do
-            if g.key == current and i > 1 then
-                table.remove(groups, i)
-                table.insert(groups, 1, g)
-                break
-            end
-        end
-
-        local gearIcons = {}
-        for _, set in ipairs(LM.ListEquipmentSets()) do gearIcons[set.name] = set.icon end
-
+        local groups, gearIcons = ns.LoadoutGroups(list)
         local first = true
         for _, g in ipairs(groups) do
             SpecHeader(parent, g.key, #g.rows, y)
@@ -1349,8 +1270,6 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
 
     if FOREVER then
         -- Shared by the add row and the loadout cards.
-        local fontPath = EllesmereUI.GetFontPath("auraBuff") or EllesmereUI.EXPRESSWAY
-        local outline = EllesmereUI.GetFontOutlineFlag("auraBuff")
         local ROW_H, SIDE_PAD = 50, 20
         local current = LM.BucketKey()
         local _, playerClass = UnitClass("player")
@@ -1378,10 +1297,8 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             set = function(key, on) pend.acts[key] = on or nil end,
             -- The add form's picks: saved only by Add.
             undo = false,
-            -- The season raids' bosses (retail): only the Loadout Manager has them.
-            bosses = true,
-            -- Dimmed while a loadout holds it where this one lands (your spec; on
-            -- WoW Forever the picked talents' spec group); adding moves it.
+            -- Dimmed while a loadout holds it where this one lands (the picked
+            -- talents' spec group); adding moves it.
             dim = function(key) return LM.HolderOf(key, pend.talentKey) ~= nil end,
             dimTooltip = function(key)
                 local lo = LM.HolderOf(key, pend.talentKey)
@@ -1425,8 +1342,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             function(v) pend.talentKey = (v ~= NONE) and v or nil end)
         PP.Size(talentDD, DD_W, DD_H)
         PP.Point(talentDD, "TOPLEFT", addRow, "TOPLEFT", startX + (DD_W + DD_GAP) * 2, 0)
-        talentDD._ttText = FOREVER and "The spec (Primary or Secondary) this loadout switches to."
-            or "The talent loadout to load. Your current spec's are listed."
+        talentDD._ttText = "The spec (Primary or Secondary) this loadout switches to."
         talentAttach(talentDD)
         -- The pickers' lists refill first (registered above), then their labels:
         -- a pick renamed or deleted in the game reads as none.
@@ -1476,20 +1392,18 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             end
             wipe(pend.acts)
             pend.gear, pend.talentKey = nil, nil
-            -- The card it went to opens (WoW Forever: its talents' spec group).
+            -- The card it went to opens (its talents' spec group).
             if bucket ~= nil then cardOpen[bucket] = true end
             Refresh(true)
         end)
         y = y - 38
 
         ---------------------------------------------------------------------------
-        --  The loadouts: one card per spec (WoW Forever: per spec group, and one
-        --  for the character holding what both groups share), your spec open and,
-        --  on retail, first
+        --  The loadouts: one card per spec group, and one for the character
+        --  holding what both groups share; yours open
         ---------------------------------------------------------------------------
         _, h = W:Spacer(parent, y, 15); y = y - h
         tourAnchors.cards, h = W:SectionHeader(parent, "LOADOUTS", y); y = y - h
-
 
         -- One loadout: its gear set's icon, its gear and talents, its activities
         -- under them, and Delete at the right.
@@ -1506,22 +1420,12 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
                 Refresh(true)
             end, { width = 70, tip = "Delete this loadout." })
 
-            local nameFS = row:CreateFontString(nil, "OVERLAY")
-            nameFS:SetFont(fontPath, 14, outline)
-            nameFS:SetTextColor(1, 1, 1, 1)
-            nameFS:SetJustifyH("LEFT")
-            nameFS:SetWordWrap(false)
-            nameFS:SetMaxLines(1)
+            local nameFS = CardText(row, 14, 1, 1, 1, 1)
             nameFS:SetPoint("BOTTOMLEFT", row, "LEFT", SIDE_PAD + 26 + 10, 1)
             nameFS:SetPoint("RIGHT", del, "LEFT", -12, 0)
             nameFS:SetText(LoadoutName(lo))
 
-            local actFS = row:CreateFontString(nil, "OVERLAY")
-            actFS:SetFont(fontPath, 12, outline)
-            actFS:SetTextColor(0.6, 0.6, 0.6, 1)
-            actFS:SetJustifyH("LEFT")
-            actFS:SetWordWrap(false)
-            actFS:SetMaxLines(1)
+            local actFS = CardText(row, 12, 0.6, 0.6, 0.6, 1)
             actFS:SetPoint("TOPLEFT", row, "LEFT", SIDE_PAD + 26 + 10, -3)
             actFS:SetPoint("RIGHT", del, "LEFT", -12, 0)
             actFS:SetText(ActivitiesText(type(lo.acts) == "table" and lo.acts or {}))
@@ -1545,42 +1449,29 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
                 ordered[#ordered + 1] = key
             end
         end
-        -- WoW Forever keeps Primary above Secondary, whichever is active.
-        if not FOREVER then Take(current) end
+        -- Primary stays above Secondary, whichever is active.
         for _, spec in ipairs(LM.GetSpecList()) do Take(spec.id) end
         for key in pairs(buckets) do Take(key) end
 
         if #ordered == 0 then
             local row = CardRow(parent, y, ROW_H, false)
-            local emptyFS = row:CreateFontString(nil, "OVERLAY")
-            emptyFS:SetFont(fontPath, 13, outline)
-            emptyFS:SetTextColor(0.5, 0.5, 0.5, 1)
+            local emptyFS = CardText(row, 13, 0.5, 0.5, 0.5, 1)
             emptyFS:SetPoint("CENTER")
             emptyFS:SetText(EllesmereUI.L("No loadouts yet"))
             y = y - ROW_H
         end
 
-        -- Your spec's card starts open, the others closed (WoW Forever: the shared
-        -- card while your spec group has no card of its own).
+        -- Your spec group's card starts open, the others closed (the shared
+        -- card while your group has none of its own).
         local openKey = current
-        if FOREVER and not taken[current] and taken[0] then openKey = 0 end
+        if not taken[current] and taken[0] then openKey = 0 end
         if openKey ~= nil and cardOpen[openKey] == nil then cardOpen[openKey] = true end
 
         for _, key in ipairs(ordered) do
             local list = buckets[key]
-            local display, specIcon, class = nil, nil, playerClass
-            if FOREVER then
-                -- A spec group's card carries its name; the shared card the class.
-                display = key ~= 0 and LM.SpecName(key)
-                    or LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[playerClass] or tostring(playerClass)
-            else
-                local _, specName, _, icon, _, classFile, className
-                if GetSpecializationInfoByID then
-                    _, specName, _, icon, _, classFile, className = GetSpecializationInfoByID(key)
-                end
-                specIcon, class = icon, classFile or playerClass
-                display = (specName and className) and (specName .. " " .. className) or tostring(LM.SpecName(key))
-            end
+            -- A spec group's card carries its name; the shared card the class.
+            local display = key ~= 0 and LM.SpecName(key)
+                or LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[playerClass] or tostring(playerClass)
             local tile = { key = key, display = display,
                 desc = EllesmereUI.L("Loadouts") .. ": " .. #list,
                 buildContent = function(_, cy)
@@ -1591,7 +1482,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
                 end }
             y = EllesmereUI.BuildModuleCard(parent, y, W, tile, {
                 enabled = true, expanded = cardOpen, descW = 440, noSearch = true,
-                glyph = function(hdr) CardGlyph(hdr, specIcon, class) end,
+                glyph = function(hdr) CardGlyph(hdr, nil, playerClass) end,
                 deleteTip = "Delete all of this card's loadouts.",
                 onDelete = function()
                     EllesmereUI:ShowConfirmPopup({
@@ -1607,7 +1498,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
                         end,
                     })
                 end })
-            CardClassTitle(tile, class)
+            CardClassTitle(tile, playerClass)
         end
     else
         y = SectionCard(parent, y, W, "loadouts", "LOADOUTS",

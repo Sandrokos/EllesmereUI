@@ -119,7 +119,7 @@ local function FillTalents(lo)
     local function Add(t, specID, note)
         local key = tostring(t.configID)
         info[key] = { configID = t.configID, specID = specID, name = t.name }
-        icons[key] = GetSpecializationInfoByID and select(4, GetSpecializationInfoByID(specID)) or nil
+        icons[key] = ns.SpecIcon(specID)
         -- The note rides in the text: the menu's icon sits where a note would.
         values[key] = note and (t.name .. "  " .. DIM .. note .. "|r") or t.name
         order[#order + 1] = key

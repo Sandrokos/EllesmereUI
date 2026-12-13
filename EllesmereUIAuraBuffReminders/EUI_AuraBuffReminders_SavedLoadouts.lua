@@ -93,7 +93,7 @@ local function SetIDs()
 end
 
 -- The set of that name (the Equipment Manager ignores case), or nil.
-local function SetIDByName(name)
+function SL.SetIDByName(name)
     if type(name) ~= "string" or name == "" then return nil end
     local wanted = name:lower()
     for _, setID in ipairs(SetIDs()) do
@@ -152,7 +152,7 @@ end
 function SL.SaveWornInto(setName)
     if IS_FOREVER then return end
     if InCombatLockdown() then return nil, "combat" end
-    local setID = SetIDByName(setName)
+    local setID = SL.SetIDByName(setName)
     if not setID then return nil, "missing" end
     return SL.WriteWorn(setID)
 end
@@ -313,19 +313,18 @@ function SL.AnyWithTalents(field)
     return false
 end
 
--- How many loadouts besides exceptID use gear set gear (any case).
+-- The names of the loadouts besides exceptID that use gear set gear (any
+-- case), in SL.List's order.
 function SL.SetUsers(gear, exceptID)
-    if IS_FOREVER then return end
-    local n = 0
-    local list = List()
-    if not list or type(gear) ~= "string" then return n end
+    local names = {}
+    if type(gear) ~= "string" then return names end
     local wanted = gear:lower()
-    for id, lo in pairs(list) do
-        if id ~= exceptID and type(lo) == "table" and type(lo.gear) == "string" and lo.gear:lower() == wanted then
-            n = n + 1
+    for _, lo in ipairs(SL.List() or {}) do
+        if lo.id ~= exceptID and type(lo.gear) == "string" and lo.gear:lower() == wanted then
+            names[#names + 1] = tostring(lo.name)
         end
     end
-    return n
+    return names
 end
 
 -- The ids of the loadouts on talent loadout configID, ascending.
@@ -342,16 +341,18 @@ end
 -- talent gear links and the talent runes (Rules.MigrateToSaved). currentSpec
 -- wins a place two specs held; specOrder is the spec IDs in order;
 -- nameOf(configID) / specOf(configID) read a talent loadout's name and spec
--- (nil when unknown). Runs once (savedLoadouts.migrated) and never touches
--- the old fields; one chat line says how many loadouts it made (none: no line).
-function SL.Migrate(currentSpec, specOrder, nameOf, specOf, talentGear)
+-- (nil when unknown); talentGear / talentRunes are the old links and runes of
+-- the talent loadouts that still exist. Runs once (savedLoadouts.migrated) and
+-- never touches the old fields; one chat line says how many loadouts it made
+-- (none: no line).
+function SL.Migrate(currentSpec, specOrder, nameOf, specOf, talentGear, talentRunes)
     if IS_FOREVER then return end
     local store = Store(false)
     if store and store.migrated then return end
     local result = R.MigrateToSaved({
         buckets = EllesmereUI.CharData("loadouts", false),
-        talentGear = talentGear or EllesmereUI.CharData("talentGear", false),
-        talentRunes = EllesmereUI.CharData("talentRunes", false),
+        talentGear = talentGear,
+        talentRunes = talentRunes,
         current = currentSpec,
         specOrder = specOrder,
         nameOf = nameOf,
@@ -363,19 +364,18 @@ function SL.Migrate(currentSpec, specOrder, nameOf, specOf, talentGear)
     -- Loadouts saved before the migration ran keep their ids; the new ones
     -- follow them, and a place already picked keeps its pick.
     local base = store.nextID - 1
-    local made, top = 0, 0
+    local made = 0
     local places = next(result.places) ~= nil and Places(true) or nil
     for oldID, lo in pairs(result.list) do
         local id = base + oldID
         lo.id = id
         list[id] = lo
         made = made + 1
-        if id > top then top = id end
     end
     for act, oldID in pairs(result.places) do
         if places and places[act] == nil then places[act] = base + oldID end
     end
-    if top >= store.nextID then store.nextID = top + 1 end
+    store.nextID = base + result.nextID
     store.migrated = true
     if made > 0 then
         local api = ns.Loadouts
