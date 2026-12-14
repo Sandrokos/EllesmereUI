@@ -49,9 +49,10 @@ local GENERAL_DEFAULTS = {
     specSwap = true,     -- re-run swaps when your specialization changes inside an instance
     specWarning = true,  -- the DON'T MOVE panel while a talent loadout loads
     askBeforeSwap = false, -- a Yes / No prompt before every automatic swap (the Auto-Swap dropdown)
-    gearFollowsTalents = false, -- a talent loadout becoming active equips its linked gear set (retail)
-    runesFollowTalents = false, -- ...and puts its saved Omnium Folio runes back (retail)
-    saveButton = false, -- the talent screen's Save / Update Loadout button (retail)
+    -- On with the Loadout Manager (owner 2026-12-14): `enabled` gates all three.
+    gearFollowsTalents = true, -- a talent loadout becoming active equips its linked gear set (retail)
+    runesFollowTalents = true, -- ...and puts its saved Omnium Folio runes back (retail)
+    saveButton = true, -- the talent screen's Save / Update Loadout button (retail)
 }
 
 -- The Auto-Swap dropdown is a view over three of them: { gearEnabled,
@@ -773,8 +774,9 @@ local function DeferRequest(request, message, combat, waitReason, quiet)
     end
     request.waitReason = combat and "combat" or waitReason or "availability"
     if combat then CombatQueue.Defer(request.kind, RESUME_AFTER_COMBAT[request.kind]) end
-    -- Only events wake the swap: the panel does not stay up for them.
-    if request.kind == "talent" and request.waitReason == "availability" then HideSpecChangeWarning("talents") end
+    -- Only events wake the swap: the panel does not stay up for them (but
+    -- items still moving are over in a moment).
+    if request.kind == "talent" and request.waitReason ~= "gear" then HideSpecChangeWarning("talents") end
     -- One line per kind of wait. Combat lines can be muted (EllesmereUI.Print
     -- in raid combat) and quiet waits print nothing; neither may swallow a
     -- later wait's line.
@@ -1484,8 +1486,14 @@ function Switch.SendLoad(request)
         ok = pcall(C_ClassTalents.SwitchToLoadoutByName, request.loadoutName)
     end
     request.callingLoad = nil
-    -- Its cast started inside the call, with the panel already up.
-    if request.casting then Switch.ArmBar() end
+    -- The panel is up for a cast only: one that started inside the call shows
+    -- it, a later one does on its own event (TalentCastEvent). A load the game
+    -- never starts sends no event that would take the panel down.
+    if request.casting then
+        ShowSpecChangeWarning("talents", TalentDisplayName(request.value))
+    else
+        HideSpecChangeWarning("talents")
+    end
     request.loadError = ok and type(reason) == "string" and not issecretvalue(reason) and reason ~= "" and reason or nil
     local results = Enum.LoadConfigResult
     local outcome = Rules.LoadOutcome({ ok = ok, result = result, commitFailed = request.commitFailed,
@@ -1652,7 +1660,6 @@ TryLoadTalentLoadout = function(request)
     end
     -- Confirmed through the game's events and the applied nodes, never merely
     -- because the load was accepted.
-    if request.casting then ShowSpecChangeWarning("talents", TalentDisplayName(request.value)) end
     if request.reason then
         Announce(EllesmereUI.Lf("Loading talent loadout %1$s (%2$s).", Hi(loadout.name), request.reason))
     else
@@ -2632,8 +2639,8 @@ local function OnSpecChanged()
             RequestRefresh()
             return
         end
-        -- The panel goes on to Changing Talents and stays up until the pick's
-        -- load ends: its own cast, or none (the load can land without one).
+        -- The panel goes on to Changing Talents until the pick's load is sent;
+        -- from there its cast shows it (Switch.SendLoad).
         ShowSpecChangeWarning("talents", ConfigName(picked.configID), true)
         Switch.Land(picked)
         UpdateRequestEvents()

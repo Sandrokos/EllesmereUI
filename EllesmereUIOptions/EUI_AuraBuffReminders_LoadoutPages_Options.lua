@@ -34,7 +34,8 @@ local Rules = ns.LoadoutRules
 
 local function Refresh(force) EllesmereUI:RefreshPage(force and true or nil) end
 
-local ROW_H, HEAD_H, SUB_H, CTRL_H, SIDE_PAD, INDENT = 40, 22, 30, 46, 20, 20
+local ROW_H, HEAD_H, SUB_H, CTRL_H, SIDE_PAD, INDENT = 40, 22, 34, 46, 20, 40
+local GROUP_GAP = 10 -- above each raid
 local PICK_W, SHOW_W, SEG_W, SEG_H = 300, 180, 110, 26
 
 local Text, SpecIcon = ns.CardText, ns.SpecIcon
@@ -220,7 +221,7 @@ local function CategoryActs(category)
     return acts
 end
 
--- The controls row: Show (All specs, then each spec, yours first) and the
+-- The controls row: Show (All specs, then each spec) and the
 -- category switcher.
 local function BuildControls(parent, y)
     local row = CreateFrame("Frame", nil, parent)
@@ -228,16 +229,11 @@ local function BuildControls(parent, y)
     PP.Point(row, "TOPLEFT", parent, "TOPLEFT", EllesmereUI.CONTENT_PAD, y)
 
     local values, order, icons = { _noLoc = true, all = EllesmereUI.L("All specs") }, { "all" }, {}
-    local current = LM.GetCurrentSpecID()
-    local function AddSpec(id, name)
-        if values[id] then return end
-        values[id] = tostring(LM.SpecName(id) or name)
-        icons[id] = SpecIcon(id)
-        order[#order + 1] = id
+    for _, s in ipairs(LM.GetSpecList()) do
+        values[s.id] = tostring(LM.SpecName(s.id) or s.name)
+        icons[s.id] = SpecIcon(s.id)
+        order[#order + 1] = s.id
     end
-    local specs = LM.GetSpecList()
-    for _, s in ipairs(specs) do if s.id == current then AddSpec(s.id, s.name) end end
-    for _, s in ipairs(specs) do AddSpec(s.id, s.name) end
     if not values[pageFilter] then pageFilter = "all" end
     values._menuOpts = { icon = function(key)
         local icon = icons[key]
@@ -310,32 +306,11 @@ function ns._BuildLoadoutCategory(parent, y)
         shade = false
     end
 
-    -- A season raid's header: fold arrow and name. A click folds it (view
-    -- state only).
+    -- A season raid's header, folded by a click.
     local function RaidHeader(raid)
+        y = y - GROUP_GAP
         local row = CardRow(parent, y, SUB_H, false)
-        local open = not raidFolded[raid.id]
-        local btn = CreateFrame("Button", nil, row)
-        btn:SetAllPoints(row)
-        local arrow = btn:CreateTexture(nil, "ARTWORK")
-        arrow:SetTexture(EllesmereUI.ICONS_PATH .. "eui-arrow.png")
-        arrow:SetSize(18, 18)
-        arrow:SetPoint("LEFT", btn, "LEFT", SIDE_PAD - 4, 0)
-        arrow:SetRotation(open and 0 or math.pi / 2)
-        local fs = Text(btn, 13, 0.85, 0.85, 0.85, 1)
-        fs:SetPoint("LEFT", arrow, "RIGHT", 4, 0)
-        fs:SetText(raid.name)
-        local function Hover(on)
-            arrow:SetVertexColor(1, 1, 1, on and 1 or 0.7)
-            fs:SetTextColor(1, 1, 1, on and 1 or 0.85)
-        end
-        Hover(false)
-        btn:SetScript("OnEnter", function() Hover(true) end)
-        btn:SetScript("OnLeave", function() Hover(false) end)
-        btn:SetScript("OnClick", function()
-            raidFolded[raid.id] = open and true or nil
-            Refresh(true)
-        end)
+        local open = ns.FoldHeader(row, raidFolded, raid.id, raid.name)
         y = y - SUB_H
         shade = false
         return open

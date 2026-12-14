@@ -96,9 +96,10 @@ end
 -------------------------------------------------------------------------------
 --  The pickers' lists, read again on each show
 -------------------------------------------------------------------------------
--- Talents: your selected loadout first, then each spec's (yours first), a
--- divider between, then None. A saved pick no list holds stays (red
--- "(missing)" once the lists have loaded).
+-- Talents: each spec's loadouts, the same order in every spec (yours noted
+-- "(selected)"), a divider between, then None. A saved pick no list holds
+-- stays (red "(missing)" once the lists have loaded). Returns a new loadout's
+-- pick: your selected one, else your spec's first, else the first.
 local function FillTalents(lo)
     local values, order, info, icons = d.talentValues, d.talentOrder, d.talentInfo, d.talentIcons
     Refill(values, order)
@@ -106,10 +107,6 @@ local function FillTalents(lo)
     wipe(icons)
     local current = LM.GetCurrentSpecID()
     local selected = current and LM.ActiveTalentConfig(current)
-    local specs = {}
-    for _, s in ipairs(LM.GetSpecList()) do
-        if s.id == current then table.insert(specs, 1, s) else specs[#specs + 1] = s end
-    end
     local divider = 0
     local function Divider()
         if #order == 0 then return end
@@ -124,21 +121,17 @@ local function FillTalents(lo)
         values[key] = note and (t.name .. "  " .. DIM .. note .. "|r") or t.name
         order[#order + 1] = key
     end
-    local lists = {}
-    for _, s in ipairs(specs) do lists[s.id] = LM.ListTalentLoadoutsForSpec(s.id) end
-    if selected and current then
-        for _, t in ipairs(lists[current] or {}) do
-            if t.configID == selected then Add(t, current, EllesmereUI.L("(selected)")) end
-        end
-    end
-    for _, s in ipairs(specs) do
-        local group = {}
-        for _, t in ipairs(lists[s.id]) do
-            if not info[tostring(t.configID)] then group[#group + 1] = t end
-        end
+    local active, pick
+    for _, s in ipairs(LM.GetSpecList()) do
+        local group = LM.ListTalentLoadoutsForSpec(s.id)
         if #group > 0 then
             Divider()
-            for _, t in ipairs(group) do Add(t, s.id) end
+            if pick == nil or s.id == current then pick = tostring(group[1].configID) end
+            for _, t in ipairs(group) do
+                local mine = s.id == current and t.configID == selected
+                if mine then active = tostring(t.configID) end
+                Add(t, s.id, mine and EllesmereUI.L("(selected)") or nil)
+            end
         end
     end
     if lo and lo.configID and not info[tostring(lo.configID)] then
@@ -155,6 +148,7 @@ local function FillTalents(lo)
     Divider()
     values[NONE] = DIM .. EllesmereUI.L("None") .. "|r"
     order[#order + 1] = NONE
+    return active or pick
 end
 
 -- Gear Set: a new set from what you wear, each set, None. A saved set the
@@ -484,7 +478,7 @@ function ns.ShowLoadoutDialog(id, onSaved)
     wipe(state)
     state.editing = lo and lo.id or nil
     state.onSaved = onSaved
-    FillTalents(lo)
+    local talentPick = FillTalents(lo)
     FillGear(lo)
     if lo then
         state.talent = lo.configID and tostring(lo.configID) or NONE
@@ -492,8 +486,7 @@ function ns.ShowLoadoutDialog(id, onSaved)
         state.runes = "keep"
     else
         -- Add: your selected talent loadout, the runes on now, a new set.
-        local first = d.talentOrder[1]
-        state.talent = (first and d.talentInfo[first]) and first or NONE
+        state.talent = talentPick or NONE
         state.gear = NEW
         state.runes = "use"
     end

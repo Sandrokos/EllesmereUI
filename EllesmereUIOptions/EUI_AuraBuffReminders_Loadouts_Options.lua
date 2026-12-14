@@ -621,8 +621,9 @@ end
 
 -------------------------------------------------------------------------------
 --  LOADOUTS (retail, owner 2026-12-09): the saved loadouts (LM.Saved),
---  grouped by spec under a header row each (icon, name, count), your spec
---  first and gear-only loadouts last under "Any spec". A row: the name
+--  grouped by spec under a header row each (icon, name, count; a click
+--  folds it), the
+--  same order in every spec, gear-only loadouts last under "Any spec". A row: the name
 --  ("(active)" while its talents are loaded), its talents, runes and gear
 --  set, Switch, and a "..." menu (Edit, Update from what I have on, Rename,
 --  Delete). Talents or a set that no longer exist read red "(missing)" and
@@ -639,6 +640,7 @@ do
     local RUNES_X = GEAR_X + COL_GAP + RUNES_W
     local TALENT_X = RUNES_X + COL_GAP + TALENT_W
     local ANY = "any"
+    local specFolded = {} -- by spec ID or ANY: the groups folded this session
 
     -- A saved-loadout write (the dialog, the menu, the talent screen's Save
     -- and Update) builds the page again once, next frame; off the page, its
@@ -789,7 +791,12 @@ do
     -- The header button: "+ Add Loadout", left of the fold arrow.
     LoadoutsHeader = function(hdr)
         local btn = EllesmereUI.BuildInlineButton(hdr, "+ Add Loadout", function()
-            if ns.ShowLoadoutDialog then ns.ShowLoadoutDialog(nil) end
+            if not ns.ShowLoadoutDialog then return end
+            -- The new loadout's group opens, so it shows.
+            ns.ShowLoadoutDialog(nil, function(id)
+                local lo = LM.Saved.Get(id)
+                if lo then specFolded[lo.specID or ANY] = nil end
+            end)
         end, { width = 120, height = 26, chain = false,
                tip = "A new loadout: talents, runes and a gear set." })
         if not btn then return end
@@ -894,29 +901,68 @@ do
         end
     end
 
-    -- A spec's header row: its icon, name and how many loadouts it has.
-    local function SpecHeader(parent, key, count, y)
-        local row = CardRow(parent, y, SPEC_H, false)
-        local x = SIDE_PAD
-        local icon = key ~= ANY and SpecIcon(key)
+    -- A row as the header of a group of rows, set apart from them: a lighter
+    -- fill, an accent bar, a larger name; fold arrow, icon (or nil) and text. A click folds the group: folded[key], view state only. Returns
+    -- whether the group is open.
+    function ns.FoldHeader(row, folded, key, text, icon)
+        local open = not folded[key]
+        local btn = CreateFrame("Button", nil, row)
+        btn:SetAllPoints(row)
+        local fill = btn:CreateTexture(nil, "BACKGROUND")
+        fill:SetAllPoints()
+        local bar = btn:CreateTexture(nil, "ARTWORK")
+        bar:SetWidth(3)
+        PP.Point(bar, "TOPLEFT", btn, "TOPLEFT", 0, 0)
+        PP.Point(bar, "BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 0)
+        local ac = EllesmereUI.ELLESMERE_GREEN
+        bar:SetColorTexture(ac.r, ac.g, ac.b, 0.9)
+        EllesmereUI.RegAccent({ type = "solid", obj = bar, a = 0.9 })
+        local arrow = btn:CreateTexture(nil, "ARTWORK")
+        arrow:SetTexture(EllesmereUI.ICONS_PATH .. "eui-arrow.png")
+        arrow:SetSize(18, 18)
+        arrow:SetPoint("LEFT", btn, "LEFT", SIDE_PAD - 4, 0)
+        arrow:SetRotation(open and 0 or math.pi / 2)
+        local x = SIDE_PAD + 18
         if icon then
-            local tex = row:CreateTexture(nil, "ARTWORK")
+            local tex = btn:CreateTexture(nil, "ARTWORK")
             tex:SetSize(18, 18)
-            tex:SetPoint("LEFT", row, "LEFT", x, 0)
+            tex:SetPoint("LEFT", btn, "LEFT", x, 0)
             tex:SetTexture(icon)
             tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
             x = x + 26
         end
-        local name = key == ANY and EllesmereUI.L("Any spec") or tostring(LM.SpecName(key) or key)
-        local fs = Text(row, 13, 0, nil, 1, 1, 1, 0.95)
+        local fs = Text(btn, 15, 0, nil, 1, 1, 1, 0.95)
         fs:ClearAllPoints()
-        fs:SetPoint("LEFT", row, "LEFT", x, 0)
-        fs:SetText(name .. "  " .. Grey(count == 1 and EllesmereUI.L("1 loadout") or EllesmereUI.Lf("%d loadouts", count)))
+        fs:SetPoint("LEFT", btn, "LEFT", x, 0)
+        fs:SetText(text)
+        local function Hover(on)
+            fill:SetColorTexture(1, 1, 1, on and 0.11 or 0.07)
+            arrow:SetVertexColor(1, 1, 1, on and 1 or 0.7)
+            fs:SetTextColor(1, 1, 1, on and 1 or 0.95)
+        end
+        Hover(false)
+        btn:SetScript("OnEnter", function() Hover(true) end)
+        btn:SetScript("OnLeave", function() Hover(false) end)
+        btn:SetScript("OnClick", function()
+            folded[key] = open and true or nil
+            Refresh(true)
+        end)
+        return open
+    end
+
+    -- A spec's header row: its icon, name and how many loadouts it has.
+    -- Returns whether the group is open.
+    local function SpecHeader(parent, key, count, y)
+        local row = CardRow(parent, y, SPEC_H, false)
+        local name = key == ANY and EllesmereUI.L("Any spec") or tostring(LM.SpecName(key) or key)
+        return ns.FoldHeader(row, specFolded, key,
+            name .. "  " .. Grey(count == 1 and EllesmereUI.L("1 loadout") or EllesmereUI.Lf("%d loadouts", count)),
+            key ~= ANY and SpecIcon(key) or nil)
     end
 
     -- Saved loadouts by spec ({ key = spec ID or "any", rows }, in SL.List's
-    -- order: the spec order, gear-only last), your spec first; and each gear
-    -- set's icon by name.
+    -- order: the spec order, gear-only last, the same in every spec);
+    -- and each gear set's icon by name.
     function ns.LoadoutGroups(list)
         local groups, byKey = {}, {}
         for _, lo in ipairs(list) do
@@ -928,14 +974,6 @@ do
                 groups[#groups + 1] = g
             end
             g.rows[#g.rows + 1] = lo
-        end
-        local current = LM.GetCurrentSpecID()
-        for i, g in ipairs(groups) do
-            if g.key == current and i > 1 then
-                table.remove(groups, i)
-                table.insert(groups, 1, g)
-                break
-            end
         end
         local setIcons = {}
         for _, set in ipairs(LM.ListEquipmentSets()) do setIcons[set.name] = set.icon end
@@ -973,9 +1011,9 @@ do
         local groups, gearIcons = ns.LoadoutGroups(list)
         local first = true
         for _, g in ipairs(groups) do
-            SpecHeader(parent, g.key, #g.rows, y)
-            y = y - SPEC_H
-            for i, lo in ipairs(g.rows) do
+            local open = SpecHeader(parent, g.key, #g.rows, y)
+            y = y - SPEC_H - 4 -- folded headers stay apart
+            for i, lo in ipairs(open and g.rows or {}) do
                 Row(parent, lo, y, i % 2 == 0, gearIcons, first)
                 first = false
                 y = y - ROW_H
