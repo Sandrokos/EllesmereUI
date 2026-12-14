@@ -13,33 +13,28 @@ if EllesmereUI.IS_FOREVER then return end
 local NO_ENTRIES = {}
 local RAID_MYTHIC, RAID_FINDER = 16, 17
 
--------------------------------------------------------------------------------
---  Season raids
--------------------------------------------------------------------------------
--- SEASON UPDATE: this season's raids in journal order. Any the Encounter
--- Journal has and this list doesn't join on first use. Talent Reminders
--- keeps its own raid.
-local SEASON_RAIDS = {
-    { name = "The Tidebound Grotto", id = 2987 },
-    { name = "The Venomous Abyss", id = 3004 },
-    { name = "The Unbinding of Kith'ix", id = 3095 },
-}
-
-local function Listed(instanceID)
-    for _, raid in ipairs(SEASON_RAIDS) do
-        if raid.id == instanceID then return true end
-    end
-    return false
+-- The journal can stay empty until Blizzard_EncounterJournal has loaded.
+local journalLoaded
+local function EnsureJournal()
+    if journalLoaded or not (C_AddOns and C_AddOns.LoadAddOn and C_AddOns.IsAddOnLoaded) then return end
+    if C_AddOns.IsAddOnLoaded("Blizzard_EncounterJournal") then journalLoaded = true return end
+    if InCombatLockdown() then return end
+    journalLoaded = true
+    pcall(C_AddOns.LoadAddOn, "Blizzard_EncounterJournal")
 end
 
--- The Current Season tier sits one past the last expansion's. The journal
--- window shares the selected tier, so we put it back. Returns whether the
--- journal answered.
-local function AddJournalRaids()
+-------------------------------------------------------------------------------
+--  Season raids, from the Encounter Journal
+-------------------------------------------------------------------------------
+-- The Current Season tier sits one past the last expansion's, and is missing
+-- between seasons. The journal window shares the selected tier, so we put it
+-- back.
+local function ReadSeasonRaids()
+    local list = {}
     if not (EJ_GetNumTiers and EJ_SelectTier and EJ_GetCurrentTier and EJ_GetInstanceByIndex
-            and EJ_GetInstanceInfo and LE_EXPANSION_LEVEL_CURRENT) then return false end
+            and EJ_GetInstanceInfo and LE_EXPANSION_LEVEL_CURRENT) then return list end
     local tier = LE_EXPANSION_LEVEL_CURRENT + 2
-    if EJ_GetNumTiers() < tier then return false end
+    if EJ_GetNumTiers() < tier then return list end
     -- The world bosses' entry looks like a raid, with difficulties and
     -- all. Only its name gives it away, because it is the expansion's.
     local worldBosses = EJ_GetTierInfo and EJ_GetTierInfo(tier - 1)
@@ -50,55 +45,50 @@ local function AddJournalRaids()
         local journalID = EJ_GetInstanceByIndex(i, true)
         if not journalID then break end
         local name, _, _, _, _, _, _, _, showsDifficulty, instanceID = EJ_GetInstanceInfo(journalID)
-        if name and name ~= worldBosses and showsDifficulty and instanceID and instanceID ~= 0
-            and not Listed(instanceID) then
-            SEASON_RAIDS[#SEASON_RAIDS + 1] = { name = name, id = instanceID }
+        if name and name ~= worldBosses and showsDifficulty and instanceID and instanceID ~= 0 then
+            list[#list + 1] = { id = instanceID, name = name }
         end
         i = i + 1
     end
     if saved and saved ~= EJ_GetCurrentTier() then EJ_SelectTier(saved) end
-    return i > 1
-end
--- The journal can be empty early on, so we ask again until it answers.
-local journalJoined
-local function JoinJournalRaids()
-    if journalJoined then return end
-    local ok, answered = pcall(AddJournalRaids)
-    journalJoined = ok and answered or nil
+    return list
 end
 
+-- We keep the journal's list once it answers. Until then the raids of the
+-- Talent Reminders zone list stand in, as they do for the dungeons.
+local seasonRaids
 function RB.SeasonRaids()
-    JoinJournalRaids()
-    local list = {}
-    for i, raid in ipairs(SEASON_RAIDS) do
-        local name = GetRealZoneText(raid.id)
-        if not name or name == "" then name = raid.name end
-        list[i] = { id = raid.id, name = name }
+    if seasonRaids then return seasonRaids end
+    local list = ReadSeasonRaids()
+    if #list == 0 then
+        EnsureJournal()
+        list = ReadSeasonRaids()
+    end
+    if #list > 0 then
+        seasonRaids = list
+        return list
+    end
+    for _, z in ipairs(_G._EABR_TALENT_REMINDER_ZONES or NO_ENTRIES) do
+        if z.type == "raid" and z.instanceID then
+            local name = GetRealZoneText(z.instanceID)
+            list[#list + 1] = { id = z.instanceID, name = name and name ~= "" and name or z.name }
+        end
     end
     return list
 end
 
 function RB.IsSeasonRaid(instanceID)
     if not instanceID then return false end
-    if Listed(instanceID) then return true end
-    JoinJournalRaids()
-    return Listed(instanceID)
+    for _, raid in ipairs(RB.SeasonRaids()) do
+        if raid.id == instanceID then return true end
+    end
+    return false
 end
 
 -------------------------------------------------------------------------------
 --  Bosses, from the Encounter Journal
 -------------------------------------------------------------------------------
 local journalOf = {} -- map instance ID to journal instance ID
-
--- The journal names no boss until Blizzard_EncounterJournal has loaded.
-local journalLoaded
-local function EnsureJournal()
-    if journalLoaded or not (C_AddOns and C_AddOns.LoadAddOn and C_AddOns.IsAddOnLoaded) then return end
-    if C_AddOns.IsAddOnLoaded("Blizzard_EncounterJournal") then journalLoaded = true return end
-    if InCombatLockdown() then return end
-    journalLoaded = true
-    pcall(C_AddOns.LoadAddOn, "Blizzard_EncounterJournal")
-end
 local bossesOf = {} -- map instance ID to its bosses in journal order
 
 -- Newest tier first. The journal window shares the selected tier, so we put
