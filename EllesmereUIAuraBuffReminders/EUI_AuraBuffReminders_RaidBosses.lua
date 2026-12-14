@@ -35,8 +35,9 @@ local function ReadSeasonRaids()
             and EJ_GetInstanceInfo and LE_EXPANSION_LEVEL_CURRENT) then return list end
     local tier = LE_EXPANSION_LEVEL_CURRENT + 2
     if EJ_GetNumTiers() < tier then return list end
-    -- The world bosses' entry looks like a raid, with difficulties and
-    -- all. Only its name gives it away, because it is the expansion's.
+    -- World bosses have an entry too, but you fight them in the open world,
+    -- where we can't tell which boss to prompt for. Only its name gives the
+    -- entry away, because it is the expansion's.
     local worldBosses = EJ_GetTierInfo and EJ_GetTierInfo(tier - 1)
     local saved = EJ_GetCurrentTier()
     EJ_SelectTier(tier)
