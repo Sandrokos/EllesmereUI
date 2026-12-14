@@ -451,8 +451,8 @@ local function IsPanelFamilyAnchor(region)
     local menu = EllesmereUI._openDropdownMenu
     while node do
         if node == mf then return true end
-        -- An open dropdown list (UIParent's child) takes its button's panel
-        -- scale, so its rows' tooltips do too while the panel is up.
+        -- An open dropdown list is UIParent's child, but it takes
+        -- the panel's scale so its tooltips do too.
         if node == menu and mf and mf:IsShown() then return true end
         if pops then
             for i = 1, #pops do

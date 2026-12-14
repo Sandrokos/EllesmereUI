@@ -1,16 +1,11 @@
 if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_ClientGate.lua)
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_LoadoutChecklist_Options.lua  --  The Loadout
---  Manager page's setup checklist (owner 2026-12-09, option C)
+--  Manager page's setup checklist
 --
---  EUI_AuraBuffReminders_Loadouts_Options.lua calls ns._BuildLoadoutChecklist
---  first, on retail and WoW Forever, also while the manager is off. Three
---  steps (R.SetupSteps): a card with a progress bar and one tile each (check,
---  title, what to do, "Show me" starting the tour at the step), with "?"
---  (the whole tour) and Hide at the top right. All done, or hidden with
---  Hide, it is one line: "Setup: N of 3 done  .  Show  .  ?" where
---  Show opens the card again and ? starts the tour. The card follows the
---  page's rebuilds (every loadout write and the Enable switch rebuild it).
+--  Three steps, each with a "Show me" that starts the tour there. Once
+--  every step is done or the player hides it, it folds to one line with a
+--  Show link. It also shows while the manager is off.
 -------------------------------------------------------------------------------
 local ADDON_NAME = "EllesmereUIAuraBuffReminders"
 local ns = EllesmereUI._ModuleNS[ADDON_NAME]
@@ -25,11 +20,10 @@ local Rules = ns.LoadoutRules
 local PAD_Y, HEAD_H, TILE_H, GAP, GAP_BELOW = 14, 24, 92, 10, 10
 local LINE_H = 34
 
--- An all-done card opened with Show, for the session.
+-- Shows an all-done card again, for this session.
 local expandedDone = false
 
--- What each step says (R.SetupSteps keys), and the section it points at when
--- there is no tour to start.
+-- section is where a step points when there is no tour.
 local TEXTS = {
     enable = { "Enable Loadout Manager", "Choose whether it swaps on its own or asks first.", "general" },
     saveLoadout = { "Save a loadout", "Save your current talents, runes and gear as a loadout under Loadouts.", "loadouts" },
@@ -42,7 +36,6 @@ local Text = ns.CardText
 
 local function Refresh() EllesmereUI:RefreshPage(true) end
 
--- The state R.SetupSteps reads.
 local function State()
     local SL = LM.Saved
     local s = { enabled = LM.DB().enabled and true or false }
@@ -74,13 +67,12 @@ local function StartTour(step)
         tour.Start(true, step and step.tourStep or nil)
         return
     end
-    -- No tour: open the section the step points at.
+    -- Without a tour we open the step's section.
     local t = step and TEXTS[step.key]
     if t and t[3] and ns.LoadoutSections and ns.LoadoutSections.Open then ns.LoadoutSections.Open(t[3]) end
 end
 
--- A grey text link: grey, white on hover. minW: a wider click target for a
--- short label (centred in it).
+-- minW widens the click target of a short label.
 local function Link(parent, label, onClick, minW)
     local b = CreateFrame("Button", nil, parent)
     b:ClearAllPoints()
@@ -98,7 +90,6 @@ local function Link(parent, label, onClick, minW)
     return b, fs
 end
 
--- "?": the tour from its start.
 local HELP_W = 22
 local function ReplayTour()
     local tour = ns.LoadoutTour
@@ -109,7 +100,6 @@ local function SetHidden(v)
     if EllesmereUIDB then EllesmereUIDB.loadoutChecklistHidden = v or nil end
 end
 
--- One step's tile.
 local function BuildTile(card, step, x, w, y)
     local t = TEXTS[step.key] or { step.key, "" }
     local tile = CreateFrame("Frame", nil, card)
@@ -195,7 +185,6 @@ function ns._BuildLoadoutChecklist(parent, y)
         PP.Point(count, "LEFT", title, "RIGHT", 12, 0)
         count:SetText(EllesmereUI.Lf("%1$d of %2$d done", done, total))
 
-        -- The progress bar.
         local track = CreateFrame("Frame", nil, card)
         track:ClearAllPoints()
         PP.Size(track, 180, 6)
@@ -226,7 +215,6 @@ function ns._BuildLoadoutChecklist(parent, y)
             BuildTile(card, step, 16 + (i - 1) * (tileW + GAP), tileW, -(PAD_Y + HEAD_H + GAP))
         end
     else
-        -- "Setup: N of 3 done  .  Show  .  ?"
         local dot = "  \194\183  "
         local head = Text(card, 12, 0.66, 0.66, 0.68, 1)
         PP.Point(head, "LEFT", card, "LEFT", 4, 0)

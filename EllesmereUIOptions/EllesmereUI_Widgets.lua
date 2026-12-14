@@ -3157,7 +3157,8 @@ function EllesmereUI.ShowPickMenu(anchor, opts)
             end
         end)
         menu:SetScript("OnShow", function(self) self._catcher:Show() end)
-        -- Created shown: hidden here, so the first open runs OnShow too.
+        -- Frames start shown, so without this the first open would
+        -- skip OnShow.
         menu:Hide()
         -- Controller cursor: the menu and its catcher block what they cover
         -- without being stops, and Cancel clicks the catcher (closing the menu).

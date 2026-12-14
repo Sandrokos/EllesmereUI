@@ -1,21 +1,19 @@
 if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_ClientGate.lua)
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_SavedLoadouts.lua  --  Loadout Manager saved loadouts
---  A loadout is saved data of its own (owner 2026-12-09): { id, name, specID,
---  configID, talentName, gear, runes }, with no talents a gear-only loadout
---  (no spec). A place (an activity key) picks one loadout by id. Retail only:
+--  A loadout has a name, talents, runes and a gear set. One without talents
+--  is gear-only and has no spec. A place picks one by id. Retail only, and
 --  on WoW Forever every function here returns nothing.
 --
---  This character's own data, in the roster (EllesmereUI.CharData; reading
---  never creates a field):
---    savedLoadouts = { nextID, migrated, list = { [id] = lo } }
---    places        = { [act] = id, ["<act>@<specID>"] = id } (the second: a
---                    spec's own pick from the old per-spec loadouts)
---  The old per-spec "loadouts", "talentGear" and "talentRunes" fields stay
---  in place, unused after the migration (a rollback still finds them).
+--  The data lives with the character (EllesmereUI.CharData). savedLoadouts
+--  holds nextID, migrated and the list by id. places maps an activity to a
+--  loadout id, and "<act>@<specID>" is that spec's own pick.
 --
---  Loads before the engine (EUI_AuraBuffReminders_Loadouts.lua): engine
---  helpers are reached through ns.Loadouts at call time, never at load.
+--  The old loadouts, talentGear and talentRunes fields stay untouched so a
+--  rollback still finds them.
+--
+--  This file loads before the engine, so it only reaches ns.Loadouts at
+--  call time.
 -------------------------------------------------------------------------------
 local _, ns = ...
 local SL = {}
@@ -23,20 +21,18 @@ ns.SavedLoadouts = SL
 local R = ns.LoadoutRules
 
 local IS_FOREVER = EllesmereUI.IS_FOREVER and true or false
--- The fields a loadout keeps besides its id.
 local FIELDS = { "name", "specID", "configID", "talentName", "gear", "runes" }
 local FALLBACK_ICON = 134400
 
 local function Store(create) return EllesmereUI.CharData("savedLoadouts", create) end
 local function Places(create) return EllesmereUI.CharData("places", create) end
 
--- The stored list, read only (nil when there is none yet).
+-- Nil until the first write.
 local function List()
     local store = Store(false)
     return store and type(store.list) == "table" and store.list or nil
 end
 
--- The stored list, created on first write.
 local function WritableList()
     local store = Store(true)
     if not store then return nil end
@@ -51,8 +47,8 @@ local function WritableList()
     return store.list, store
 end
 
--- Every write ends as an edit in the engine does: an automatic swap in
--- flight ends and the events follow the new data.
+-- Ends an automatic swap in flight and updates the events, as an edit in the
+-- engine does.
 local function Edited()
     local api = ns.Loadouts
     if api and api._Edited then api._Edited() end
@@ -65,8 +61,7 @@ local function CopyRunes(runes)
     return out
 end
 
--- Writes fields onto lo: a field given false is cleared (a table cannot
--- carry nil), one left out stays.
+-- False clears a field, since a table can't carry nil.
 local function Apply(lo, fields)
     for _, key in ipairs(FIELDS) do
         local v = fields[key]
@@ -93,7 +88,7 @@ local function SetIDs()
     return {}
 end
 
--- The set of that name (the Equipment Manager ignores case), or nil.
+-- The Equipment Manager ignores case.
 function SL.SetIDByName(name)
     if type(name) ~= "string" or name == "" then return nil end
     local wanted = name:lower()
@@ -104,7 +99,7 @@ function SL.SetIDByName(name)
     return nil
 end
 
--- The set names in use, any case: taken["Raid"] and taken["raid"] are both true.
+-- Names in use, matched in any case.
 local function TakenNames()
     local lower = {}
     for _, setID in ipairs(SetIDs()) do
@@ -116,9 +111,8 @@ local function TakenNames()
     end })
 end
 
--- Saves what you wear: into the set setID, or (setID nil) as a new set
--- newName with icon. Returns true, or nil and "combat" or "full". The one
--- place worn gear is captured (the engine's Save Gear goes through it too).
+-- setID nil makes a new set called newName. Returns true, or nil with
+-- "combat" or "full".
 function SL.WriteWorn(setID, newName, icon)
     if IS_FOREVER then return end
     if InCombatLockdown() then return nil, "combat" end
@@ -132,9 +126,7 @@ function SL.WriteWorn(setID, newName, icon)
     return true
 end
 
--- A new set from what you wear, named after name (cut to the Equipment
--- Manager's limit; a clash gets " 2", " 3"), with specID's icon when given.
--- Returns the set's name, or nil and "combat" or "full".
+-- Returns the new set's name, or nil with "combat" or "full".
 function SL.SaveWorn(name, specID)
     if IS_FOREVER then return end
     if InCombatLockdown() then return nil, "combat" end
@@ -148,8 +140,7 @@ function SL.SaveWorn(name, specID)
     return setName
 end
 
--- Saves what you wear into the existing set setName. Returns true, or nil
--- and "combat" or "missing".
+-- Returns true, or nil with "combat" or "missing".
 function SL.SaveWornInto(setName)
     if IS_FOREVER then return end
     if InCombatLockdown() then return nil, "combat" end
@@ -162,8 +153,8 @@ end
 -- Loadouts
 -- -----------------------------------------------------------------------------
 
--- Every loadout, sorted: the engine's spec order, then any other spec, then
--- gear-only loadouts (no spec) last; within one, by name, then id.
+-- Sorted by the engine's spec order, then name, then id. Gear-only loadouts
+-- come last.
 function SL.List()
     if IS_FOREVER then return end
     local out = {}
@@ -197,8 +188,8 @@ function SL.Get(id)
     return list and id ~= nil and list[id] or nil
 end
 
--- A new loadout from fields (see FIELDS). Without a name it takes the
--- talents' name, else the gear set's. Returns its id.
+-- Without a name it takes the talents' name, else the gear set's. Returns
+-- its id.
 function SL.Add(fields)
     if IS_FOREVER then return end
     fields = fields or {}
@@ -216,7 +207,6 @@ function SL.Add(fields)
     return id
 end
 
--- Changes the given fields of loadout id (false clears one).
 function SL.Edit(id, fields)
     if IS_FOREVER then return end
     local lo = SL.Get(id)
@@ -225,7 +215,7 @@ function SL.Edit(id, fields)
     Edited()
 end
 
--- Deletes loadout id; every place that picked it picks nothing.
+-- Every place that picked it picks nothing afterwards.
 function SL.Delete(id)
     if IS_FOREVER then return end
     local list = List()
@@ -253,7 +243,6 @@ end
 -- Places
 -- -----------------------------------------------------------------------------
 
--- The id of the loadout place act picks, or nil.
 function SL.Place(act)
     if IS_FOREVER then return end
     local places = Places(false)
@@ -262,15 +251,14 @@ function SL.Place(act)
     return nil
 end
 
--- The id place act picks for the spec you are in: its own pick, else the place's.
+-- Your spec's own pick wins over the place's.
 function SL.PlaceFor(act)
     if IS_FOREVER or act == nil then return end
     local specID = ns.Loadouts.GetCurrentSpecID()
     return specID and SL.Place(R.SpecKey(act, specID)) or SL.Place(act)
 end
 
--- The picks of place act PlaceFor leaves out, { specID, lo } by spec ID: other
--- specs' own, and the place's where your spec has its own.
+-- The picks PlaceFor leaves out, sorted by spec ID.
 function SL.OtherPicks(act)
     local out = {}
     local places = not IS_FOREVER and Places(false)
@@ -287,8 +275,8 @@ function SL.OtherPicks(act)
     return out
 end
 
--- Place act picks loadout id for every spec (specs' own picks there go); nil
--- (or an id that is gone) picks nothing.
+-- The pick holds for every spec, so the specs' own picks here go. Nil picks
+-- nothing.
 function SL.SetPlace(act, id)
     if IS_FOREVER or act == nil then return end
     if id ~= nil and not SL.Get(id) then id = nil end
@@ -306,7 +294,7 @@ function SL.SetPlace(act, id)
     Edited()
 end
 
--- Whether any place (a Default row included) picks a loadout.
+-- Default rows count too.
 function SL.AnyPlace()
     if IS_FOREVER then return false end
     local places = Places(false)
@@ -317,8 +305,7 @@ function SL.AnyPlace()
     return false
 end
 
--- How many of acts pick a loadout. acts is a list ({ act, ... }) or a set
--- ({ [act] = true }).
+-- acts is a list or a set of activities.
 function SL.PlaceCount(acts)
     if IS_FOREVER then return end
     local n = 0
@@ -330,8 +317,8 @@ function SL.PlaceCount(acts)
     return n
 end
 
--- Whether a loadout with talents holds field ("gear" or "runes"). Asked by
--- event handlers: it walks the stored list, building nothing.
+-- Event handlers ask this, so it walks the stored list without building
+-- anything.
 function SL.AnyWithTalents(field)
     local list = not IS_FOREVER and List()
     if not list then return false end
@@ -342,8 +329,6 @@ function SL.AnyWithTalents(field)
     return false
 end
 
--- The names of the loadouts besides exceptID that use gear set gear (any
--- case), in SL.List's order.
 function SL.SetUsers(gear, exceptID)
     local names = {}
     if type(gear) ~= "string" then return names end
@@ -356,7 +341,6 @@ function SL.SetUsers(gear, exceptID)
     return names
 end
 
--- The ids of the loadouts on talent loadout configID, ascending.
 function SL.OnConfig(configID)
     if IS_FOREVER then return end
     return R.LoadoutsOnConfig(List() or {}, configID)
@@ -366,14 +350,9 @@ end
 -- Migration (once per character, while the Loadout Manager is on)
 -- -----------------------------------------------------------------------------
 
--- Makes saved loadouts from the old data: the per-spec place loadouts, the
--- talent gear links and the talent runes (Rules.MigrateToSaved). currentSpec's
--- pick is the place's where several specs held one (the others keep theirs); specOrder is the spec IDs in order;
--- nameOf(configID) / specOf(configID) read a talent loadout's name and spec
--- (nil when unknown); talentGear / talentRunes are the old links and runes of
--- the talent loadouts that still exist. Runs once (savedLoadouts.migrated) and
--- never touches the old fields; one chat line says how many loadouts it made
--- (none: no line).
+-- Never touches the old fields. currentSpec's pick wins a place that several
+-- specs held. talentGear and talentRunes only hold talent loadouts that
+-- still exist.
 function SL.Migrate(currentSpec, specOrder, nameOf, specOf, talentGear, talentRunes)
     if IS_FOREVER then return end
     local store = Store(false)
@@ -390,8 +369,8 @@ function SL.Migrate(currentSpec, specOrder, nameOf, specOf, talentGear, talentRu
     local list
     list, store = WritableList()
     if not list then return end
-    -- Loadouts saved before the migration ran keep their ids; the new ones
-    -- follow them, and a place already picked keeps its pick.
+    -- Loadouts saved before this ran keep their ids and picks, and the
+    -- new ones follow them.
     local base = store.nextID - 1
     local made = 0
     local places = next(result.places) ~= nil and Places(true) or nil

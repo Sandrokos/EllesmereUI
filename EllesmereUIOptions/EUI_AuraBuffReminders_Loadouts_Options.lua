@@ -3,16 +3,14 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 --  EUI_AuraBuffReminders_Loadouts_Options.lua  --  The Loadout Manager tab
 --
 --  A tab of the AuraBuff Reminders page (owner 2026-11-17; it was a module of
---  its own until then), one page of foldable sections (owner 2026-12-09): the
---  setup checklist, GENERAL (the Loadout Manager's account-wide switches, the
---  Enable switch in its header), then LOADOUTS and ACTIVITIES on retail; on
---  WoW Forever the add row (Activities | Gear Set | Talent Loadout, Add
---  Loadout under them) and one card per spec listing its loadouts, the
---  Talent Reminders tab's layout. It also exports what the Talent Reminders
+--  its own until then), one page of foldable sections. Retail has GENERAL,
+--  LOADOUTS and ACTIVITIES. WoW Forever has GENERAL, then an add row and one
+--  card per spec, like the Talent Reminders tab.
+--
+--  It also exports what the Talent Reminders
 --  tab shares with it: the Activities checklist (ns.BuildActivityChecklist,
 --  ns.ActivityKeys) and the card pieces (ns.CardPulse, CardGlyph, CardRow,
---  CardClassTitle), and with its other loadout files CardText, SpecIcon and
---  LoadoutGroups.
+--  CardClassTitle, CardText, SpecIcon and LoadoutGroups).
 --  The runtime (EUI_AuraBuffReminders_Loadouts.lua) owns the loadouts and the
 --  swaps; this file drives it through ns.Loadouts and builds the tab for the
 --  page's buildPage (ns._BuildLoadoutPage).
@@ -26,20 +24,16 @@ local PAGE_NAME = "Loadout Manager"
 local FOREVER = EllesmereUI.IS_FOREVER == true
 local PP = EllesmereUI.PanelPP
 
--- The add row's picks and the open cards (WoW Forever), kept for the session
--- across the tab's rebuilds.
+-- The add row's picks and the open cards (WoW Forever), kept for the
+-- session.
 local pend = { acts = {} }
 local cardOpen = {}
--- The page's foldable sections (owner 2026-12-09): open or folded for the
--- session, GENERAL and ACTIVITIES folded at its start. Open(key) unfolds one
--- and builds the page again (the tour points into a section this way).
--- Sections.indexed: GENERAL's rows were handed to the search index.
+-- Which sections are open, kept for the session. Open(key) also rebuilds the
+-- page. indexed is set once the search index has GENERAL's rows.
 local Sections = { open = { general = false, loadouts = true, activities = false } }
 ns.LoadoutSections = Sections
--- The frames the tour points at, filled by each build of the page: enable
--- (the GENERAL switch), gearFollows, runesFollow (retail), add, gearColumn, switch, menu, filter, table
--- (retail), addRow, cards (WoW Forever), and "section:<key>" for each
--- section card's header.
+-- The controls the tour points at, filled by each build of the page.
+-- "section:<key>" is a section's header.
 local tourAnchors = {}
 ns.LoadoutTourAnchors = tourAnchors
 
@@ -54,31 +48,28 @@ LM.OnStateChanged = function()
 end
 
 -------------------------------------------------------------------------------
---  Undo: a loadout action (add, edit, rename, delete, update) is one step over
---  this character's loadouts and place picks. The id counter stays out (an id
---  is never handed out twice). A gear set the game saved is its own data: a
---  step never takes it back, and a write over a set that exists cannot be
---  undone, so it ends the history instead (_NotifySettingWrite).
+--  Undo. A loadout action is one step over this character's loadouts and
+--  place picks. Gear sets are the game's own data, so a step never takes
+--  one back, and writing over an existing set ends the history.
 -------------------------------------------------------------------------------
 local UNDO_FIELDS = FOREVER and { "loadouts" } or { "savedLoadouts", "places" }
-local undoRoot = {} -- one table for the session: a step keeps its identity
+local undoRoot = {} -- one table for the session, so a step keeps its identity
 local function UndoStores()
     for _, field in ipairs(UNDO_FIELDS) do
         local store = EllesmereUI.CharData(field, true)
         if not store then return nil end
         undoRoot[field] = store
     end
-    -- There before the step, so it does not come or go inside one.
+    -- Created up front, so it doesn't come or go inside a step.
     local saved = undoRoot.savedLoadouts
     if saved and type(saved.list) ~= "table" then saved.list = {} end
     return undoRoot
 end
 local UNDO_KEEP = { nextID = true }
-local engineEdited = LM._Edited -- the engine's own, before the page wraps it below
+local engineEdited = LM._Edited -- the engine's own, wrapped below
 
--- Runs fn (a loadout write) as the step label; undoable false: a write the
--- step cannot take back. Off the page (the talent screen's button) there is
--- no history to keep: it just runs.
+-- undoable false marks a write we can't take back. Off the page there is no
+-- history to keep, so fn just runs.
 function LM._UndoStep(label, undoable, fn)
     local page = ns._loadoutPageRoot
     if not page or EllesmereUI:GetActiveModule() ~= ADDON_NAME or EllesmereUI:GetActivePage() ~= PAGE_NAME then
@@ -176,8 +167,8 @@ local function GroupText(out, acts, g, skip)
 end
 
 -- A loadout's activities in the tab's order: the season's dungeons, the
--- raids, the arenas, the battlegrounds, then the rest (skip:
--- as GroupText's).
+-- raids, the arenas, the battlegrounds, then the rest. skip works as in
+-- GroupText.
 local function ActivitiesText(acts, skip)
     local out = {}
     local function Keys(keys)
@@ -365,7 +356,6 @@ local function CardClassTitle(tile, class)
     end
 end
 
--- One line of the tab's own text, left-aligned; the caller places it.
 local function CardText(parent, size, r, g, b, a)
     local fs = parent:CreateFontString(nil, "OVERLAY")
     fs:SetFont(EllesmereUI.GetFontPath("auraBuff") or EllesmereUI.EXPRESSWAY, size,
@@ -377,7 +367,6 @@ local function CardText(parent, size, r, g, b, a)
     return fs
 end
 
--- A spec's icon, or nil.
 local function SpecIcon(specID)
     return specID and GetSpecializationInfoByID and select(4, GetSpecializationInfoByID(specID)) or nil
 end
@@ -421,7 +410,7 @@ local function ActivityKeys()
 end
 
 local function True() return true end
--- The checklists' open sections (all start folded), kept for the session.
+-- All start folded, and the open ones keep for the session.
 local openSections = {}
 
 -------------------------------------------------------------------------------
@@ -532,13 +521,11 @@ ns.BuildActivityChecklist = BuildActivityChecklist
 ns.ActivityKeys = ActivityKeys
 
 -------------------------------------------------------------------------------
---  The runes cell (retail): the Folio's icon (greyed while it is locked),
---  then one icon per saved rune in the Folio's row order (name in the
---  tooltip; a red border, with what is on now, when the rune on now differs).
---  Repainted in place. Placed fromRight px left of the row's right edge.
---  lo is a saved loadout (LM.Saved): its runes are read again on each paint.
+--  The runes cell (retail). Shows the Folio's icon and one icon per saved
+--  rune, with a red border where the rune on now differs. fromRight is the
+--  distance from the row's right edge.
 -------------------------------------------------------------------------------
-local FOLIO_ICON, CHIP_ICON, CHIP_GAP, CHIP_MAX = 24, 18, 3, 8 -- the Folio holds 7 runes now: room for 8
+local FOLIO_ICON, CHIP_ICON, CHIP_GAP, CHIP_MAX = 24, 18, 3, 8 -- the Folio holds 7 runes now
 local RUNES_W = FOLIO_ICON + 10 + CHIP_MAX * (CHIP_ICON + CHIP_GAP)
 local function BuildRunesCell(row, lo, fromRight)
     local fontPath = EllesmereUI.GetFontPath("auraBuff") or EllesmereUI.EXPRESSWAY
@@ -590,7 +577,7 @@ local function BuildRunesCell(row, lo, fromRight)
             .. Grey(unlocked and EllesmereUI.L("Runes saved with this loadout.")
                              or EllesmereUI.L("Omnium Folio not unlocked"))
         emptyFS:SetText((unlocked and #list == 0) and EllesmereUI.L("No runes saved") or "")
-        -- More runes than the cell holds: the last chip names the rest.
+        -- The last chip names the runes that don't fit.
         local shown = math.min(#list, CHIP_MAX)
         for i = 1, math.max(shown, #chips) do
             local r = list[i]
@@ -620,31 +607,23 @@ local function BuildRunesCell(row, lo, fromRight)
 end
 
 -------------------------------------------------------------------------------
---  LOADOUTS (retail, owner 2026-12-09): the saved loadouts (LM.Saved),
---  grouped by spec under a header row each (icon, name, count; a click
---  folds it), the
---  same order in every spec, gear-only loadouts last under "Any spec". A row: the name
---  ("(active)" while its talents are loaded), its talents, runes and gear
---  set, Switch, and a "..." menu (Edit, Update from what I have on, Rename,
---  Delete). Talents or a set that no longer exist read red "(missing)" and
---  grey the Switch. "+ Add Loadout" sits in the section header
---  (LoadoutsHeader) and opens the loadout dialog (ns.ShowLoadoutDialog).
---  Every saved-loadout write builds the page again (LM._Edited, below).
+--  LOADOUTS (retail). The saved loadouts under a header per spec, with
+--  gear-only ones last. A loadout whose talents or set are gone reads as
+--  missing and can't be switched to.
 -------------------------------------------------------------------------------
-local LoadoutsHeader -- the LOADOUTS header's "+ Add Loadout" (a headerDD)
+local LoadoutsHeader -- forward, defined below
 do
     local ROW_H, SPEC_H, HEAD_H, SIDE_PAD, INDENT, COL_GAP = 40, 30, 24, 20, 20, 14
     local MENU_W, SWITCH_W, GEAR_W, TALENT_W = 26, 70, 150, 160
-    -- Column lefts, in px left of the row's right edge.
+    -- Measured from the row's right edge.
     local GEAR_X = SIDE_PAD + MENU_W + 8 + SWITCH_W + COL_GAP + GEAR_W
     local RUNES_X = GEAR_X + COL_GAP + RUNES_W
     local TALENT_X = RUNES_X + COL_GAP + TALENT_W
     local ANY = "any"
-    local specFolded = {} -- by spec ID or ANY: the groups folded this session
+    local specFolded = {} -- by spec ID or ANY
 
-    -- A saved-loadout write (the dialog, the menu, the talent screen's Save
-    -- and Update) builds the page again once, next frame; off the page, its
-    -- cached copy goes stale and is built again on the next visit.
+    -- Rebuilds the page once, next frame. Off the page its cached copy
+    -- goes stale instead.
     local queued
     LM._Edited = function(...)
         engineEdited(...)
@@ -660,8 +639,8 @@ do
         end)
     end
 
-    -- Talent loadout names, read again once per frame (a rename in the game
-    -- shows at the next repaint).
+    -- Read once per frame, so a rename in the game shows at the next
+    -- repaint.
     local names, namesAt = {}, nil
     local function TalentName(lo)
         if not lo.configID then return nil end
@@ -676,7 +655,6 @@ do
         return names[lo.configID] or lo.talentName or tostring(lo.configID)
     end
 
-    -- What a loadout is missing: its talents, its gear set (each true or false).
     local function Missing(lo)
         return (lo.configID and LM.SavedTalentMissing(lo.configID)) and true or false,
             (lo.gear and LM.SavedGearMissing(lo.gear)) and true or false
@@ -689,9 +667,8 @@ do
         if gear then return EllesmereUI.Lf("Gear set %s no longer exists.", lo.gear) end
     end
 
-    -- The places that pick loadout id, by name: the ones that fall back to
-    -- Default when it goes, then the Default rows themselves (the categories'
-    -- defaults and All Raids), which have no Default and pick nothing.
+    -- Returns the places that fall back to their Default, then the
+    -- Default rows, which fall back to nothing.
     local function PlaceNames(id)
         local out, defaults = {}, {}
         local places = EllesmereUI.CharData("places", false)
@@ -788,11 +765,10 @@ do
         return fs
     end
 
-    -- The header button: "+ Add Loadout", left of the fold arrow.
     LoadoutsHeader = function(hdr)
         local btn = EllesmereUI.BuildInlineButton(hdr, "+ Add Loadout", function()
             if not ns.ShowLoadoutDialog then return end
-            -- The new loadout's group opens, so it shows.
+            -- Unfolds the new loadout's group so it shows.
             ns.ShowLoadoutDialog(nil, function(id)
                 local lo = LM.Saved.Get(id)
                 if lo then specFolded[lo.specID or ANY] = nil end
@@ -806,7 +782,6 @@ do
         return btn
     end
 
-    -- One loadout's row.
     local function Row(parent, lo, y, shade, gearIcons, first)
         local id = lo.id
         local row = CardRow(parent, y, ROW_H, shade)
@@ -822,7 +797,9 @@ do
                    local now = LM.Saved.Get(id)
                    if not now then return true end
                    local talents, gear = Missing(now)
-                   -- Active (its talents on) still switches: its gear and runes go on.
+                   -- An active loadout can still be
+                   -- switched to, since that puts its
+                   -- gear and runes on.
                    return talents or gear or InCombatLockdown() or (not now.configID and not now.gear)
                end,
                disabledTooltip = function()
@@ -851,8 +828,8 @@ do
         gearIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         local gearFS = Text(gearCell, 13, 0, GEAR_W - 26, 0.85, 0.85, 0.85, 1)
 
-        -- Read again on every repaint: a load, a set made or deleted, or
-        -- a talent loadout renamed in the game changes what the row says.
+        -- Runs on every repaint, because a load or a rename in the
+        -- game changes what the row says.
         local function Paint()
             local now = LM.Saved.Get(id)
             if not now then return end
@@ -867,7 +844,6 @@ do
             else
                 talentFS:SetText(TalentName(now))
             end
-            -- The set's icon, then its name (no icon: the name at the cell's left).
             local showIcon = now.gear ~= nil and not gearGone
             gearIcon:SetShown(showIcon)
             gearFS:ClearAllPoints()
@@ -886,7 +862,7 @@ do
         Paint()
         EllesmereUI.RegisterWidgetRefresh(Paint)
 
-        -- A cut name or talents show whole on hover.
+        -- Text that got cut shows whole on hover.
         row:SetScript("OnEnter", function()
             if nameFS:IsTruncated() or talentFS:IsTruncated() or gearFS:IsTruncated() then
                 EllesmereUI.ShowWidgetTooltip(row, nameFS:GetText() .. "\n" .. talentFS:GetText() .. "\n" .. gearFS:GetText())
@@ -901,9 +877,8 @@ do
         end
     end
 
-    -- A row as the header of a group of rows, set apart from them: a lighter
-    -- fill, an accent bar, a larger name; fold arrow, icon (or nil) and text. A click folds the group: folded[key], view state only. Returns
-    -- whether the group is open.
+    -- A header that folds the rows under it. Returns whether the group
+    -- is open.
     function ns.FoldHeader(row, folded, key, text, icon)
         local open = not folded[key]
         local btn = CreateFrame("Button", nil, row)
@@ -950,7 +925,6 @@ do
         return open
     end
 
-    -- A spec's header row: its icon, name and how many loadouts it has.
     -- Returns whether the group is open.
     local function SpecHeader(parent, key, count, y)
         local row = CardRow(parent, y, SPEC_H, false)
@@ -960,9 +934,8 @@ do
             key ~= ANY and SpecIcon(key) or nil)
     end
 
-    -- Saved loadouts by spec ({ key = spec ID or "any", rows }, in SL.List's
-    -- order: the spec order, gear-only last, the same in every spec);
-    -- and each gear set's icon by name.
+    -- Groups saved loadouts by spec in SL.List's order. Also returns
+    -- each gear set's icon by name.
     function ns.LoadoutGroups(list)
         local groups, byKey = {}, {}
         for _, lo in ipairs(list) do
@@ -980,7 +953,6 @@ do
         return groups, setIcons
     end
 
-    -- The LOADOUTS section's body.
     function ns._BuildLoadoutList(parent, y)
         if FOREVER or EllesmereUI._prebuilding then return y end
         local list = LM.Saved.List() or {}
@@ -993,7 +965,6 @@ do
             return y - ROW_H
         end
 
-        -- The column captions.
         local head = CardRow(parent, y, HEAD_H, false)
         local function Caption(text, x)
             local fs = Text(head, 11, x, nil, 0.5, 0.5, 0.5, 1)
@@ -1012,7 +983,7 @@ do
         local first = true
         for _, g in ipairs(groups) do
             local open = SpecHeader(parent, g.key, #g.rows, y)
-            y = y - SPEC_H - 4 -- folded headers stay apart
+            y = y - SPEC_H - 4 -- keeps folded headers apart
             for i, lo in ipairs(open and g.rows or {}) do
                 Row(parent, lo, y, i % 2 == 0, gearIcons, first)
                 first = false
@@ -1024,12 +995,9 @@ do
 end
 
 -------------------------------------------------------------------------------
---  The tab: one page (owner 2026-12-09, option C). From the top: the setup
---  checklist (ns._BuildLoadoutChecklist), GENERAL (folded; the Enable switch
---  and a summary in its header), then on retail LOADOUTS (ns._BuildLoadoutList)
---  and ACTIVITIES (ns._BuildLoadoutCategory), on WoW Forever the add row and
---  the loadout cards. Off, the page is the checklist and GENERAL (and the
---  sections the tour points into while it runs).
+--  The tab. The checklist comes first, then GENERAL with the Enable switch
+--  in its header. The other sections only show while the manager is on or
+--  the tour runs.
 -------------------------------------------------------------------------------
 -- Why the Add button refused, shown on it.
 local REFUSALS = {
@@ -1046,7 +1014,7 @@ function Sections.Open(key)
     if EllesmereUI:GetActiveModule() == ADDON_NAME and EllesmereUI:GetActivePage() == PAGE_NAME then
         Refresh(true)
     else
-        -- The kept page would come back with it folded.
+        -- The cached page would come back with it folded.
         EllesmereUI:InvalidatePageCache()
     end
 end
@@ -1056,8 +1024,7 @@ local function TourRunning()
     return (tour and tour.Running and tour.Running()) and true or false
 end
 
--- GENERAL's folded line: the Auto-Swap mode, and Gear Follows Talents when
--- it is on (retail).
+-- Shown while GENERAL is folded.
 local function GeneralSummary()
     if NotEnabled() then return EllesmereUI.L("Off") end
     local mode = LM.GetSwapMode()
@@ -1070,10 +1037,8 @@ local function GeneralSummary()
     return text
 end
 
--- GENERAL's rows (Enable sits in the header): what swaps on its own (timing
--- on the cog), how a swap is announced, and what follows talents (retail).
--- Greyed while the Loadout Manager is off. forIndex: built for the search
--- index, off the page, so the tour keeps the page's own controls.
+-- forIndex builds the rows off the page for the search index, so the tour
+-- keeps the page's own controls.
 local function BuildGeneralRows(parent, y, forIndex)
     local W = EllesmereUI.Widgets
     local _
@@ -1091,8 +1056,6 @@ local function BuildGeneralRows(parent, y, forIndex)
           getValue = function() return LM.GetSwapMode() end,
           setValue = function(v) LM.SetSwapMode(v) Refresh() end,
           disabled = NotEnabled, disabledTooltip = "Loadout Manager" },
-        -- What the Loadout Manager says in chat: everything, only problems
-        -- (a set not found, gear that did not fully equip), or nothing.
         { type = "dropdown", text = "Chat Messages",
           tooltip = "What the Loadout Manager prints in chat. Warnings shows only problems, such as a missing gear set.",
           values = { all = "All", warnings = "Warnings Only", off = "Off" },
@@ -1125,8 +1088,6 @@ local function BuildGeneralRows(parent, y, forIndex)
         _, h = W:DualRow(parent, y, warning, EllesmereUI.BlankRowCfg()); y = y - h
         return y
     end
-    -- Retail: a talent loadout's saved loadout brings its gear set and runes
-    -- when the talents become active outside the manager.
     local gearRow, runesRow
     gearRow, h = W:DualRow(parent, y, warning,
         { type = "toggle", text = "Gear Follows Talents",
@@ -1153,10 +1114,8 @@ local function BuildGeneralRows(parent, y, forIndex)
     return y
 end
 
--- GENERAL as the search index sees it: a section of its own holding Enable
--- Loadout Manager and the rows. The pre-build runs it, and a live build hands
--- it to the index once a session (the folded section builds no rows, and the
--- pass skips a page already built).
+-- A folded section builds no rows, so the search index gets GENERAL's from
+-- here. A live build does this once a session.
 local function IndexGeneral(parent, y)
     local W = EllesmereUI.Widgets
     local _, h = W:SectionHeader(parent, "GENERAL", y); y = y - h
@@ -1168,8 +1127,7 @@ local function IndexGeneral(parent, y)
     return BuildGeneralRows(parent, y, true)
 end
 
--- The Enable switch in GENERAL's header (the toggle a "toggle" row builds),
--- its label left of it. Builds the page again: off, the other sections go.
+-- The other sections come and go with this, so it rebuilds the page.
 local function EnableSwitch(hdr)
     local toggle, _, snap = EllesmereUI.BuildToggleControl(hdr, hdr:GetFrameLevel() + 2,
         function() return DB().enabled and true or false end,
@@ -1185,17 +1143,15 @@ local function EnableSwitch(hdr)
     return toggle
 end
 
--- The header of a section card is its search section (name), so a jump to
--- the section lands on it and the rows it holds count to it.
+-- Lets a search jump land on this section and counts its rows to it.
 local function MarkSection(hdr, name)
     hdr._isSectionHeader, hdr._sectionName = true, name
     local loc = EllesmereUI.L(name)
     hdr._sectionNameLoc = (loc ~= name) and loc or nil
 end
 
--- One foldable section: a house module card keyed in Sections.open, the
--- title at its left edge (no glyph), desc its grey line, body(parent, y) -> y
--- its content. Returns y and the card's tile.
+-- body(parent, y) builds the content and returns y. Returns y and the card's
+-- tile.
 local function SectionCard(parent, y, W, key, name, desc, body, headerDD)
     local tile = { key = key, display = name, desc = desc }
     tile.buildContent = function(p, cy)
@@ -1208,7 +1164,7 @@ local function SectionCard(parent, y, W, key, name, desc, body, headerDD)
         enabled = true, expanded = Sections.open, descW = 440, noSearch = true,
         glyph = Noop, headerDD = headerDD })
     MarkSection(tile._hdr, name)
-    -- The tour's fallback when a step's control is not on the page.
+    -- The tour points here when a step's control isn't on the page.
     tourAnchors["section:" .. key] = tile._hdr
     parent._currentSection = nil
     local _, title = tile._descFS:GetPoint(1)
@@ -1229,17 +1185,15 @@ local function ActivitiesBody(parent, y)
 end
 
 -------------------------------------------------------------------------------
---  Deep-link pre-hook: a jump into the page (a search result, a patch note's
---  link) opens the section it names first, so its rows exist when the jump
---  looks for them: GENERAL (Enable Loadout Manager is its header's switch),
---  LOADOUTS or ACTIVITIES; a section inside one (a category's table) opens
---  LOADOUTS and ACTIVITIES.
+--  A search result or a patch note's link can point into a folded section.
+--  We open it first, so its rows exist when the jump looks for them.
 -------------------------------------------------------------------------------
 do
     local SECTION_KEYS = { GENERAL = "general", LOADOUTS = "loadouts", ACTIVITIES = "activities" }
     local origNav = EllesmereUI.NavigateToElementSettings
     function EllesmereUI:NavigateToElementSettings(moduleName, pageName, sectionName, preSelectFn, highlightText)
-        -- The original refuses in combat: no page state changes then.
+        -- The original refuses in combat, so we leave the page alone
+        -- then too.
         if not InCombatLockdown() and moduleName == ADDON_NAME and pageName == PAGE_NAME
            and type(sectionName) == "string" then
             local key
@@ -1269,13 +1223,12 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
 
     parent._showRowDivider = true
     EllesmereUI:ClearContentHeader()
-    -- Off, the page is the checklist and GENERAL; the tour points into the
-    -- other sections, so they stay while it runs.
+    -- The tour points into sections that are gone while the manager is
+    -- off, so they stay while it runs.
     local showAll = DB().enabled or TourRunning()
 
-    -- The search pre-build: every section open, GENERAL as a section of its
-    -- own (the Enable switch a row in it). The add row and the cards (WoW
-    -- Forever) are frames of their own and stay out of the index.
+    -- The search index needs every section open. WoW Forever's add row
+    -- and cards stay out of it.
     if EllesmereUI._prebuilding then
         if ns._BuildLoadoutChecklist then y = ns._BuildLoadoutChecklist(parent, y) end
         y = IndexGeneral(parent, y)
@@ -1301,7 +1254,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
 
     local general
     y, general = SectionCard(parent, y, W, "general", "GENERAL", GeneralSummary(), BuildGeneralRows, EnableSwitch)
-    -- The grey line follows the mode and Gear Follows Talents without a rebuild.
+    -- The summary follows its settings without a rebuild.
     EllesmereUI.RegisterWidgetRefresh(function() general._descFS:SetText(GeneralSummary()) end)
 
     if not showAll then
@@ -1311,15 +1264,12 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
     end
 
     if FOREVER then
-        -- Shared by the add row and the loadout cards.
         local ROW_H, SIDE_PAD = 50, 20
         local current = LM.BucketKey()
         local _, playerClass = UnitClass("player")
 
         ---------------------------------------------------------------------------
-        --  The add row, a space under GENERAL with no header: Activities | Gear
-        --  Set | Talent Loadout, side by side and centred, Add Loadout under them
-        --  (the Talent Reminders tab's layout)
+        --  The add row, in the Talent Reminders tab's layout
         ---------------------------------------------------------------------------
         local CONTENT_PAD = 45
         local DD_H, DD_GAP = 38, 12
@@ -1329,7 +1279,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
         local rowW = parent:GetWidth() - CONTENT_PAD * 2
         PP.Size(addRow, rowW, DD_H + 12)
         PP.Point(addRow, "TOPLEFT", parent, "TOPLEFT", CONTENT_PAD, y)
-        -- Each 260 wide, narrower when the row cannot hold three.
+        -- Narrower when the row can't hold three.
         local DD_W = math.min(260, math.floor((rowW - DD_GAP * 2) / 3))
         local startX = math.floor((rowW - (DD_W * 3 + DD_GAP * 2)) / 2)
         local level = addRow:GetFrameLevel() + 2
@@ -1337,10 +1287,11 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
         local actDD = BuildActivityChecklist(addRow, DD_W, level, {
             get = function(key) return pend.acts[key] == true end,
             set = function(key, on) pend.acts[key] = on or nil end,
-            -- The add form's picks: saved only by Add.
+            -- Only Add saves these picks, so they are no undo
+            -- step.
             undo = false,
-            -- Dimmed while a loadout holds it where this one lands (the picked
-            -- talents' spec group); adding moves it.
+            -- Dimmed when another loadout holds it where this
+            -- one would land. Adding moves it.
             dim = function(key) return LM.HolderOf(key, pend.talentKey) ~= nil end,
             dimTooltip = function(key)
                 local lo = LM.HolderOf(key, pend.talentKey)
@@ -1362,8 +1313,8 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             DIM .. EllesmereUI.L("No Talent Loadout") .. "|r", TalentEntries)
         EllesmereUI.RegisterWidgetRefresh(gearUpdate)
         EllesmereUI.RegisterWidgetRefresh(talentUpdate)
-        -- A pick counts only while its list holds it: a renamed or deleted set, or
-        -- a loadout of another spec, reads as none.
+        -- A set or loadout that was renamed, deleted or belongs to
+        -- another spec reads as no pick.
         local function GearPick()
             if pend.gear ~= nil and gearValues[pend.gear] ~= nil then return pend.gear end
         end
@@ -1386,8 +1337,8 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
         PP.Point(talentDD, "TOPLEFT", addRow, "TOPLEFT", startX + (DD_W + DD_GAP) * 2, 0)
         talentDD._ttText = "The spec (Primary or Secondary) this loadout switches to."
         talentAttach(talentDD)
-        -- The pickers' lists refill first (registered above), then their labels:
-        -- a pick renamed or deleted in the game reads as none.
+        -- The lists refill before this runs, so a pick that is gone
+        -- reads as none.
         EllesmereUI.RegisterWidgetRefresh(function()
             gearDD._refreshLabel()
             talentDD._refreshLabel()
@@ -1434,21 +1385,18 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             end
             wipe(pend.acts)
             pend.gear, pend.talentKey = nil, nil
-            -- The card it went to opens (its talents' spec group).
             if bucket ~= nil then cardOpen[bucket] = true end
             Refresh(true)
         end)
         y = y - 38
 
         ---------------------------------------------------------------------------
-        --  The loadouts: one card per spec group, and one for the character
-        --  holding what both groups share; yours open
+        --  One card per spec group, and one for what both groups
+        --  share
         ---------------------------------------------------------------------------
         _, h = W:Spacer(parent, y, 15); y = y - h
         tourAnchors.cards, h = W:SectionHeader(parent, "LOADOUTS", y); y = y - h
 
-        -- One loadout: its gear set's icon, its gear and talents, its activities
-        -- under them, and Delete at the right.
         local function BuildLoadoutRow(bucket, index, lo, cy, shade)
             local row = CardRow(parent, cy, ROW_H, shade)
             local icon = row:CreateTexture(nil, "ARTWORK")
@@ -1472,7 +1420,7 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             actFS:SetPoint("RIGHT", del, "LEFT", -12, 0)
             actFS:SetText(ActivitiesText(type(lo.acts) == "table" and lo.acts or {}))
 
-            -- A cut line shows whole on hover.
+            -- Text that got cut shows whole on hover.
             row:SetScript("OnEnter", function()
                 if actFS:IsTruncated() or nameFS:IsTruncated() then
                     EllesmereUI.ShowWidgetTooltip(row, nameFS:GetText() .. "\n" .. actFS:GetText())
@@ -1503,8 +1451,8 @@ function ns._BuildLoadoutPage(_, parent, yOffset)
             y = y - ROW_H
         end
 
-        -- Your spec group's card starts open, the others closed (the shared
-        -- card while your group has none of its own).
+        -- Only your spec group's card starts open, or the shared one
+        -- if yours is empty.
         local openKey = current
         if not taken[current] and taken[0] then openKey = 0 end
         if openKey ~= nil and cardOpen[openKey] == nil then cardOpen[openKey] = true end

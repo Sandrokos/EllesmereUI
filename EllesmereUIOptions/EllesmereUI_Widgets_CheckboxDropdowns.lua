@@ -312,15 +312,12 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
     -- menu out again for the new items: rows come from per-kind pools (AcquireRow),
     -- and the ones a layout leaves unused are hidden.
     local menuStale
-    -- Opt-in folding sections: a header with item.collapsible opens and closes
-    -- the rows under it, up to the next header, all but those marked
-    -- item.keepVisible (a group's "All" entry).
-    -- Sections start folded; opts.openSections (open ones by header label)
-    -- keeps them across builds, else the dropdown keeps its own.
+    -- A header with item.collapsible folds the rows up to the next
+    -- header, except those marked item.keepVisible. opts.openSections
+    -- remembers the open ones across builds.
     local openSections = opts.openSections or {}
     local relayout, Relayout
-    -- Returns the folded rows (a set) and each folding header's count of
-    -- rows it holds out of sight or would (checkable rows only).
+    -- Also counts the checkable rows in each folding section.
     local function FoldedRows()
         local folded, counts, inFold, section = {}, {}, false, nil
         for _, item in ipairs(items) do
@@ -337,7 +334,7 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
         end
         return folded, counts
     end
-    local FOLD_H = 26 -- a folding header is a row of its own, taller than a caption
+    local FOLD_H = 26 -- a row of its own, so taller than a caption
     local ITEM_H = 28
     local HDR_H = 22
     -- _allRows: { frame, isHeader, label(string), height } per laid-out row.
@@ -518,7 +515,7 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
         menu:SetSize(ddW, menuH)
         menu:ClearAllPoints()
         menu:SetPoint("TOPLEFT", ddBtn, "BOTTOMLEFT", 0, -2)
-        -- A section opening or closing lays the shown list out again in place.
+        -- Folding a section keeps the menu open.
         if not relayout then menu:Hide() end
         if firstBuild then
             -- Controller cursor: the list blocks what is under it but is not a stop itself;
@@ -753,7 +750,7 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
         for _, item in ipairs(items) do
             -- Top-action items render above the search box, never here.
             if item.isTopAction or folded[item] then -- luacheck: ignore (intentional empty)
-            -- Header/divider items: a label (a folding section's opens and closes it)
+            -- Header/divider items are labels. A folding section's can be clicked.
             elseif item.isHeader then
                 local hdrH = item.collapsible and FOLD_H or HDR_H
                 local hdr = AcquireRow("hdr", MakeHeaderRow)
@@ -795,11 +792,8 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
                     hdr:SetScript("OnLeave", nil)
                     hdr:EnableMouse(false)
                 end
-                -- Opt-in fold (item.collapsible): a row of its own, a shade on
-                -- hover, its label brighter, and at its right how many rows it
-                -- holds ("8 more" while folded, "Hide" while open) with an
-                -- arrow (right while folded, down while open). A click opens
-                -- or closes it.
+                -- A folding header shows an arrow and how
+                -- many rows it holds.
                 local fold, cap, shade = hdr._fold, hdr._foldCap, hdr._shade
                 if item.collapsible then
                     if not fold then
@@ -1396,8 +1390,7 @@ function EllesmereUI.BuildVisOptsCBDropdown(parentFrame, ddW, fLevel, items, get
         ddBtn._ddMenu = menu
     end
 
-    -- The shown list laid out again after a section opened or closed: the
-    -- same place, the same scroll where it still reaches.
+    -- Keeps the menu's place and scroll after a section opens or closes.
     Relayout = function()
         if not (menu and menu:IsShown()) then return end
         local scroll = sf:GetVerticalScroll()

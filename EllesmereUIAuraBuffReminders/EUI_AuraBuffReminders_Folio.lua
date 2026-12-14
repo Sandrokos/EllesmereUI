@@ -1,22 +1,21 @@
 if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_ClientGate.lua)
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_Folio.lua  --  Loadout Manager Omnium Folio runes
---  The Midnight Omnium Folio (Runes of Power) trait tree: read which rune
---  each bought node has, describe saved runes, and put saved runes back.
---  Runes follow talent loadouts (owner 2026-12-03); the engine
---  (EUI_AuraBuffReminders_Loadouts.lua) decides when. Retail only: on WoW
---  Forever ConfigID is nil, so nothing here acts.
+--  The Midnight Omnium Folio (Runes of Power) trait tree. Reads the runes
+--  on now and puts saved ones back. EUI_AuraBuffReminders_Loadouts.lua
+--  decides when. Retail only, since ConfigID is nil on WoW Forever.
 -------------------------------------------------------------------------------
 local _, ns = ...
 local Folio = {}
 ns.Folio = Folio
 
--- Blizzard_MidnightLandingPage.lua: RUNES_OF_POWER_SYSTEM_ID / _TREE_ID
+-- From RUNES_OF_POWER_SYSTEM_ID and _TREE_ID in
+-- Blizzard_MidnightLandingPage.lua.
 local SYSTEM_ID, TREE_ID = 48, 1186
 local FALLBACK_ICON = 134400
 
--- True from a commit of ours until the game reports it done (a talent load
--- sent meanwhile fails). Its two events are registered only that long.
+-- A talent load sent while our commit runs fails, so this stays true until
+-- the game reports the commit done.
 Folio.applying = false
 local commitWatch = CreateFrame("Frame")
 local function CommitDone()
@@ -34,7 +33,7 @@ local function Call(fn, ...)
     if ok then return a end
 end
 
--- The Folio's trait config, or nil while it is locked (or on Forever).
+-- Nil while the Folio is locked.
 function Folio.ConfigID()
     if EllesmereUI.IS_FOREVER or not (C_Traits and C_PlayerInfo and LE_EXPANSION_MIDNIGHT) then return nil end
     if Call(C_PlayerInfo.IsExpansionLandingPageUnlockedForPlayer, LE_EXPANSION_MIDNIGHT) ~= true then return nil end
@@ -61,7 +60,7 @@ function Folio.ReadNodes(configID)
     return nodes
 end
 
--- The runes on now: { [nodeID] = entryID } for every bought node.
+-- Every bought node's active entry, keyed by node ID.
 function Folio.Capture()
     local runes = {}
     for nodeID, node in pairs(Folio.ReadNodes(Folio.ConfigID())) do
@@ -82,8 +81,8 @@ local function EntryText(configID, entryID)
     return name, icon or FALLBACK_ICON
 end
 
--- Saved runes for display, in Folio row order:
--- { { row, nodeID, entryID, name, icon, differs, currentName } }.
+-- Saved runes for display, in Folio row order. Each has row, nodeID,
+-- entryID, name, icon, differs and currentName.
 function Folio.Describe(saved)
     local list = {}
     if type(saved) ~= "table" then return list end
@@ -106,8 +105,8 @@ function Folio.Describe(saved)
     return list
 end
 
--- Puts saved runes back: "applied", "none" (nothing differs), "locked" or
--- "failed" (rolled back). The caller keeps it out of combat.
+-- Returns "applied", "none" when nothing differs, "locked", or "failed" when
+-- the commit was rolled back. The caller keeps it out of combat.
 function Folio.Apply(saved)
     local configID = Folio.ConfigID()
     if not configID then return "locked" end
@@ -117,7 +116,8 @@ function Folio.Apply(saved)
     for _, c in ipairs(changes) do
         if Call(C_Traits.SetSelection, configID, c.nodeID, c.entryID) then selected = selected + 1 end
     end
-    -- Watched from before the commit: its event can come inside the call.
+    -- The commit's event can come inside the call, so we watch from
+    -- before it.
     Folio.applying = true
     commitWatch:RegisterEvent("TRAIT_CONFIG_UPDATED")
     commitWatch:RegisterEvent("CONFIG_COMMIT_FAILED")

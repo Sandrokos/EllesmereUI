@@ -1,37 +1,33 @@
 if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_ClientGate.lua)
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_LoadoutRules.lua  --  Loadout Manager decision rules
---  The Loadout Manager's choices about gear that follows talents, kept free of
---  the game's API so they can be tested outside it
---  (.tools/tests/loadout_rules_test.lua). The runtime
---  (EUI_AuraBuffReminders_Loadouts.lua) reads the game and acts on the answer.
+--  The Loadout Manager's decisions, kept free of the game's API so they can
+--  be tested outside it. EUI_AuraBuffReminders_Loadouts.lua reads the game
+--  and acts on the answers.
 -------------------------------------------------------------------------------
 local _, ns = ...
 local R = {}
 
--- How a place check swaps: "none" when nothing would change, "ask" after the
--- player picked their own loadout here (never undone without a Yes) or in
--- Ask Before Swap, else "auto".
+-- Answers "none" when nothing would change, "ask" in Ask Before Swap or
+-- after the player picked their own loadout here, else "auto". Their pick is
+-- never undone without a Yes.
 function R.RecheckMode(o)
     if not o.differs then return "none" end
     if o.playerPickedHere or o.askBeforeSwap then return "ask" end
     return "auto"
 end
 
--- Whether a spec's selected loadout is a change from the last one seen.
--- The first sighting only records (opening the talent panel re-selects the
--- current loadout, and logging in is no change).
+-- The first sighting only records. Logging in or opening the talent panel
+-- re-selects the current loadout, which is no change.
 function R.IsRealChange(lastActive, specID, configID)
     local last = lastActive[specID]
     if last == nil then return false end
     return last ~= configID
 end
 
--- Whether a saved talent loadout still exists, from every spec's list of
--- them: lists = { { ok = read without error, ids = { configID, ... } }, ... }.
--- true when one holds it; false only when every list was read, none is
--- empty (an empty list is a catalog not loaded yet) and none holds it; else
--- nil (cannot tell).
+-- Whether a saved talent loadout still exists. An empty or unread list may
+-- just not have loaded yet, so false needs every list read and filled. Nil
+-- means we can't tell.
 function R.ConfigLiveness(configID, lists)
     local complete = #lists > 0
     for i = 1, #lists do
@@ -49,22 +45,21 @@ function R.ConfigLiveness(configID, lists)
     return nil
 end
 
--- Whether a loadout's talents are the active build, from both talent
--- selections (comparable values): nil while either is unknown.
+-- Nil while either talent selection is unknown.
 function R.LoadoutLanded(target, active)
     if target == nil or active == nil then return nil end
     return target == active
 end
 
--- Who made a loadout active: "manager" when it is the one this module loaded
--- last (managerConfigID), else "spec" after a spec change, else "player".
+-- Who made a loadout active. "manager" is the one this module loaded last,
+-- "spec" came with a spec change, and anything else is "player".
 function R.ChangeSource(o)
     if o.managerConfigID ~= nil and o.managerConfigID == o.configID then return "manager" end
     if o.specChanged then return "spec" end
     return "player"
 end
 
--- s cut to maxChars UTF-8 characters, never inside one.
+-- Cuts to maxChars UTF-8 characters, never inside one.
 function R.TruncateUTF8(s, maxChars)
     local i, chars, len = 1, 0, #s
     while i <= len do
@@ -77,8 +72,8 @@ function R.TruncateUTF8(s, maxChars)
     return s
 end
 
--- The Chat Messages level: "all", "warnings" or "off". Until one is stored,
--- the old Announce Swaps In Chat toggle decides (off there kept warnings).
+-- Until a level is stored, the old Announce Swaps In Chat toggle decides.
+-- Off there still kept warnings.
 local CHAT_LEVELS = { all = true, warnings = true, off = true }
 function R.ChatLevel(stored, announce)
     if CHAT_LEVELS[stored] then return stored end
@@ -86,7 +81,6 @@ function R.ChatLevel(stored, announce)
     return "all"
 end
 
--- Whether a chat line of a kind ("info" or "warning") prints at a level.
 function R.ChatAllowed(level, kind)
     if level == "off" then return false end
     if level == "warnings" then return kind == "warning" end
@@ -94,15 +88,15 @@ function R.ChatAllowed(level, kind)
 end
 
 -------------------------------------------------------------------------------
---  Raid bosses (owner 2026-12-03): a boss of this season's raid is an
---  activity of its own, "rb:<instanceID>:<encounterID>" (the map instance ID
---  and the DungeonEncounterID ENCOUNTER_END reports).
+--  Raid bosses. Each one is an activity of its own,
+--  "rb:<instanceID>:<encounterID>". The encounter ID is the
+--  DungeonEncounterID that ENCOUNTER_END reports.
 -------------------------------------------------------------------------------
 function R.BossAct(instanceID, encounterID)
     return ("rb:%d:%d"):format(instanceID, encounterID)
 end
 
--- A boss activity's instance and encounter IDs, or nil for any other key.
+-- Returns nil for any other key.
 function R.ParseBossAct(key)
     if type(key) ~= "string" then return nil end
     local i, e = key:match("^rb:(%d+):(%d+)$")
@@ -110,9 +104,8 @@ function R.ParseBossAct(key)
     return tonumber(i), tonumber(e)
 end
 
--- The bosses ({ encounterID, name }, in journal order) not killed (a set by
--- encounterID) and in this run (inRun: a set by encounterID, or nil when
--- every boss is: Raid Finder plays one wing at a time).
+-- The bosses still to kill in this run, in journal order. Raid Finder plays
+-- one wing at a time, and inRun is nil when every boss is in the run.
 function R.AliveBosses(bosses, killed, inRun)
     local alive = {}
     for i = 1, #bosses do
@@ -124,9 +117,9 @@ function R.AliveBosses(bosses, killed, inRun)
     return alive
 end
 
--- The picker's choices: needOf(boss) is the loadout a boss needs (a table, or
--- nil for none). One choice per loadout, in first-seen order, with the names
--- of the bosses that need it: { { lo = loadout, names = { ... } }, ... }.
+-- One choice per loadout the bosses need, in first-seen order, with the
+-- names of those bosses. needOf(boss) returns nil for a boss that needs
+-- none.
 function R.GroupChoices(bosses, needOf)
     local choices, byLo = {}, {}
     for i = 1, #bosses do
@@ -145,18 +138,15 @@ function R.GroupChoices(bosses, needOf)
     return choices
 end
 
--- What a raid check does with its choices: "none", "single" (the usual
--- swap, or Ask Before Swap's Yes / No) or "picker".
 function R.BossPath(choices)
     if #choices == 0 then return "none" end
     if #choices == 1 then return "single" end
     return "picker"
 end
 
--- Omnium Folio runes. saved: { [nodeID] = entryID }. nodes: { [nodeID] =
--- { purchased, active = entryID, entries = { [entryID] = true }, posX, posY } }.
--- The selections that put saved runes back: a node still bought, still
--- offering the entry, with another entry active. Sorted by node ID.
+-- The selections that put saved runes back, sorted by node ID. A node no
+-- longer bought, or no longer offering the saved entry, is left alone. saved
+-- maps node IDs to entry IDs, and nodes comes from Folio.ReadNodes.
 function R.RuneChanges(saved, nodes)
     local changes = {}
     if type(saved) ~= "table" or type(nodes) ~= "table" then return changes end
@@ -170,7 +160,7 @@ function R.RuneChanges(saved, nodes)
     return changes
 end
 
--- The Folio's row numbers: top to bottom, then left to right.
+-- Numbers the Folio's nodes top to bottom, then left to right.
 function R.RuneRows(nodes)
     local list = {}
     for nodeID, node in pairs(nodes or {}) do
@@ -186,8 +176,8 @@ function R.RuneRows(nodes)
     return rows
 end
 
--- What Switch does: "combat" (nothing, in combat), "active" (nothing, it is
--- on), "spec" (change spec first) or "load" (load the loadout).
+-- "combat" and "active" do nothing. "spec" changes spec first, and "load"
+-- loads the loadout.
 function R.SwitchStep(o)
     if o.inCombat then return "combat" end
     if o.currentSpecID ~= o.targetSpecID then return "spec" end
@@ -195,10 +185,9 @@ function R.SwitchStep(o)
     return "load"
 end
 
--- A player cast event while Switch waits on its spec change: "track" (the
--- spec change's cast started), "drop" (it failed, or failed before starting)
--- or "none". specCast: whether the game calls the spell a spec change; nil
--- where it cannot be told, and the first cast to start is taken for it.
+-- Follows the player's casts while Switch waits on its spec change. specCast
+-- is nil where the game can't tell whether a spell is a spec change, and
+-- then we take the first cast to start for it.
 function R.SwitchCastStep(o)
     if o.specCast == false then return "none" end
     if o.event == "UNIT_SPELLCAST_START" then
@@ -210,9 +199,9 @@ function R.SwitchCastStep(o)
     return "none"
 end
 
--- Whether a swap request may run: never with the Loadout Manager off; a
--- Switch pick (manual) always, being the player's own; Gear Follows Talents
--- on its own switch (followOn); any other on its Auto-Swap channel.
+-- Nothing runs with the Loadout Manager off. A Switch pick always does,
+-- being the player's own. Gear Follows Talents has its own switch, and the
+-- rest need their Auto-Swap channel.
 function R.RequestChannelOn(o)
     if not o.enabled then return false end
     if o.manual then return true end
@@ -220,72 +209,67 @@ function R.RequestChannelOn(o)
     return o.channelOn and true or false
 end
 
--- What the game answered to a talent load: "sent" (its events end it),
--- "done" (nothing to change: it is on, and no event comes) or "failed".
+-- "done" means the loadout was already on and no event will follow. A "sent"
+-- load ends with its own events.
 function R.LoadOutcome(o)
     if not o.ok or o.commitFailed or o.result == o.error then return "failed" end
     if o.result ~= nil and o.result == o.noChange then return "done" end
     return "sent"
 end
 
--- A talent load that was accepted, with no cast of its own seen: after a spec
--- change the game can take it and never do it (trace 2026-12-07). Each later
--- talent event sends it again: "send", "wait", or "fail" once sent max times.
+-- After a spec change the game can accept a talent load and never cast it.
+-- Each later talent event sends it again, up to max times.
 function R.LoadResend(o)
     if o.cast or o.busy or o.matches then return "wait" end
     return o.sends < o.max and "send" or "fail"
 end
 
--- A gear swap being verified: "done" (worn, or the game says it worked and
--- its last items are landing), "report" (the game says it did not) or "wait".
+-- "done" also covers a swap the game says worked while its last items are
+-- still landing. "report" means the game says it failed.
 function R.SwapVerdict(o)
     if o.equipped then return "done" end
     if not o.finished then return "wait" end
     return o.result and "done" or "report"
 end
 
--- Switch's load once the spec has changed: "load" when the new spec lists
--- the loadout and no commit is running, or when the list is in without it
--- (the load then says what is wrong); "wait" until then; "drop" once the
--- spec moved on.
+-- Switch's load once the spec has changed. We also load when the new spec's
+-- list is in without the loadout, so the load itself can say what is wrong.
 function R.SwitchLoadStep(o)
     if o.specChanged then return "drop" end
     if o.settled and (o.listed or o.listLoaded) then return "load" end
     return "wait"
 end
 
--- A loadout landing with a spec change while Switch heads for another of
--- that spec's loadouts is only on the way: its runes and gear wait for the
--- pick (its rune commit blocked the pick's load, trace 2026-12-07).
+-- A spec change can land on another loadout than the one Switch wants. That
+-- one is only passing, and its rune commit would block the pick's load, so
+-- runes and gear wait for the pick.
 function R.SpecLandFollows(o)
     return not (o.by == "spec" and o.switching)
 end
 
--- Switch across specs: the spec landed with the picked loadout already
--- selected (the spec's own last loadout), so there is no load to wait for;
--- only its gear (and runes) follow.
+-- The new spec can land with the picked loadout already selected. No load
+-- comes then, so only its gear and runes follow.
 function R.PickAlreadySelected(o)
     return o.targetConfigID ~= nil and o.selectedConfigID == o.targetConfigID
 end
 
--- The old data can become saved loadouts: the specs (a count) and your spec
--- are known, and every talent loadout's spec is (unknown: one is not), or
--- the game said its lists are loaded (what is still unknown stays so).
+-- Old data converts once the specs are known and so is every talent
+-- loadout's. After the game says its lists are loaded, whatever is still
+-- unknown stays so.
 function R.MigrateReady(o)
     if (o.specs or 0) == 0 or o.current == nil then return false end
     return not o.unknown or o.loaded == true
 end
 
--- A delve: a scenario at the Delves difficulty, or one the game reports in
--- progress (C_PartyInfo.IsDelveInProgress, as LoadoutLocker reads it): the
--- difficulty can be missing when you zone in.
+-- The difficulty can be missing when you zone in, so a delve the game
+-- reports in progress counts too.
 function R.IsDelve(kind, delveDifficulty, inProgress)
     if inProgress then return true end
     return kind == "scenario" and delveDifficulty and true or false
 end
 
--- What /elm was asked: "trace", "trace copy", "save", "tour", "preview raid", "preview swap",
--- "preview help" (preview with no known target) or "open" (the tab).
+-- An unknown preview target answers "preview help". Anything else unknown
+-- opens the tab.
 function R.SlashCommand(msg)
     local words = {}
     for w in tostring(msg or ""):lower():gmatch("%S+") do words[#words + 1] = w end
@@ -299,9 +283,8 @@ function R.SlashCommand(msg)
     return "open"
 end
 
--- The trace kept for /elm trace copy: adds a line heard at now (seconds),
--- colour codes dropped. The same line again only counts up; past max lines
--- the oldest goes.
+-- Adds a line to the trace kept for /elm trace copy. A repeated line only
+-- counts up, and past max lines the oldest goes.
 function R.TraceAdd(log, now, line, max)
     line = tostring(line):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
     local last = log[#log]
@@ -312,7 +295,7 @@ function R.TraceAdd(log, now, line, max)
     if #log >= max then table.remove(log, 1) end
     log[#log + 1] = { at = now, line = line, count = 1 }
 end
--- The trace as text, timed from its first line; nil when it is empty.
+-- Nil when the trace is empty.
 function R.TraceText(log)
     if #log == 0 then return nil end
     local start, out = log[1].at, {}
@@ -324,21 +307,20 @@ function R.TraceText(log)
 end
 
 -------------------------------------------------------------------------------
---  Saved loadouts (owner 2026-12-09): a loadout is a saved object
---  { id, name, specID, configID, talentName, gear, runes }; a place maps to
---  one by id.
+--  Saved loadouts. Each is an object of its own, and a place maps to one by
+--  id.
 -------------------------------------------------------------------------------
--- The saved loadouts the old data holds. o = { buckets (per-spec lists of
--- { gear, talent, acts }), talentGear, talentRunes, current (the spec now
--- active), specOrder, nameOf(configID), specOf(configID) }. One loadout per
--- distinct (talents, gear) pair, however many buckets hold it. A place's pick
--- is for every spec where its talents name the spec that held it: the current
--- spec's, else the first in spec order. Every other pick stays its own spec's
--- (R.SpecKey), so no spec gains or loses one: another spec's, a gear-only one
--- and the open world's (nothing asks there before its gear would go on). Raid
--- (Mythic) and Raid (Non-Mythic) are one raid now: the Mythic loadout is its
--- pick, the other stays a saved loadout. A talent link no loadout uses becomes a loadout of its own. Returns
--- { list = { [id] = lo }, places = { [act] = id }, nextID }.
+-- Converts the old per-spec data into one loadout per distinct pair of
+-- talents and gear, however many buckets hold it.
+--
+-- A place has one pick for every spec now. The current spec's wins, then the
+-- first in spec order. Every other pick stays its own spec's through
+-- R.SpecKey, so no spec gains or loses one. Gear-only picks always stay per
+-- spec, and so do open world ones, because nothing asks there before the
+-- gear goes on.
+--
+-- The Mythic raid loadout becomes the raid's pick, and the Non-Mythic one
+-- stays a saved loadout.
 function R.MigrateToSaved(o)
     local list, places, byKey, taken = {}, {}, {}, {}
     local nextID = 1
@@ -369,7 +351,7 @@ function R.MigrateToSaved(o)
         return lo
     end
 
-    -- Buckets: spec order first, then any other, ascending.
+    -- Spec order first, then any other bucket, ascending.
     local keys, seen = {}, {}
     for _, key in ipairs(o.specOrder or {}) do
         if buckets[key] ~= nil and not seen[key] then seen[key] = true; keys[#keys + 1] = key end
@@ -386,7 +368,7 @@ function R.MigrateToSaved(o)
     end)
     for i = 1, #rest do keys[#keys + 1] = rest[i] end
 
-    local picks = {} -- per bucket, in order: { key, spec, acts = { [act] = lo } }
+    local picks = {} -- one { key, spec, acts } per bucket, in order
     local onConfig = {}
     for _, key in ipairs(keys) do
         local bucket = buckets[key]
@@ -397,8 +379,9 @@ function R.MigrateToSaved(o)
                 local item = bucket[i]
                 local talent = type(item) == "table" and type(item.talent) == "table" and item.talent or nil
                 local configID = talent and tonumber(talent.configID) or nil
-                -- A talents-only pick wore its talents' gear link:
-                -- the link is its gear. A pick that names gear keeps its own.
+                -- A talents-only pick used to wear its
+                -- talents' linked set, so that set becomes
+                -- its gear.
                 local gear = item and item.gear
                 if gear == nil and configID then gear = talentGear[configID] end
                 if item and (gear or configID) then
@@ -424,7 +407,7 @@ function R.MigrateToSaved(o)
         end
     end
 
-    -- The bucket whose picks are every spec's, by place.
+    -- Whether the pick can hold for every spec.
     local function ForAll(p, act, lo) return not p.spec or (act ~= "world" and lo.specID == p.spec) end
     local winner = {}
     for _, p in ipairs(picks) do
@@ -442,7 +425,7 @@ function R.MigrateToSaved(o)
         end
     end
 
-    -- Links no loadout uses, ascending configID.
+    -- A link no loadout uses becomes a loadout of its own.
     local links = {}
     for configID in pairs(talentGear) do
         local id = tonumber(configID)
@@ -457,9 +440,8 @@ function R.MigrateToSaved(o)
     return { list = list, places = places, nextID = nextID }
 end
 
--- A name for a new Equipment Manager set: base cut to max characters; a name
--- in taken (a set of names) gets " 2", " 3", the base cut so the result
--- stays within max.
+-- A free name for a new gear set. A clash gets " 2" or " 3", and the base is
+-- cut so the result fits max characters.
 function R.NewSetName(base, taken, max)
     local name = R.TruncateUTF8(base, max)
     if not taken[name] then return name end
@@ -473,15 +455,12 @@ function R.NewSetName(base, taken, max)
     end
 end
 
--- How Update treats a loadout's gear set: "new" (no set yet), "silent" (no
--- one else uses it) or "ask" (shared: Cancel / Update / Create New).
 function R.GearUpdateMode(gear, otherUsers)
     if gear == nil then return "new" end
     if (otherUsers or 0) == 0 then return "silent" end
     return "ask"
 end
 
--- The ids of the loadouts on a talent loadout, ascending.
 function R.LoadoutsOnConfig(list, configID)
     local ids = {}
     for id, lo in pairs(list) do
@@ -491,27 +470,24 @@ function R.LoadoutsOnConfig(list, configID)
     return ids
 end
 
--- Gear / Runes Follow Talents (owner 2026-12-09): the saved loadout whose
--- gear and runes follow talents that became active, or nil. Only talents
--- loaded outside the manager (by "player" or "spec") follow, and only when
--- exactly one loadout uses them (ids: LoadoutsOnConfig's); several: nothing.
+-- Only talents loaded outside the manager bring gear and runes along, and
+-- only when exactly one loadout uses them. With several we can't tell which
+-- one was meant.
 function R.FollowLoadoutID(by, ids)
     if by ~= "player" and by ~= "spec" then return nil end
     if type(ids) ~= "table" or #ids ~= 1 then return nil end
     return ids[1]
 end
 
--- A spec's own pick for a place: the old per-spec loadouts' picks that another
--- spec's pick (or no pick for every spec) stands beside. Its key is
--- "<act>@<specID>"; SpecPlace reads it back (nil for a plain place).
+-- A spec's own pick for a place, carried over from the old per-spec
+-- loadouts. SpecPlace reads the key back, and returns nil for a plain place.
 function R.SpecKey(act, specID) return act .. "@" .. specID end
 function R.SpecPlace(key)
     local act, specID = tostring(key):match("^(.+)@(%d+)$")
     return act, tonumber(specID)
 end
 
--- The keys that can hold a place's pick for specID (nil: not known yet), the
--- first that does wins: the spec's own, the place's, its category Default.
+-- The keys that can hold a place's pick, in the order they win.
 function R.PlaceKeys(act, specID, defaultKey)
     local keys = { specID and R.SpecKey(act, specID) or act }
     if specID then keys[2] = act end
@@ -519,10 +495,8 @@ function R.PlaceKeys(act, specID, defaultKey)
     return keys
 end
 
--- What entering a place does with its loadout: "none", "spec" (another
--- spec's loadout: the spec prompt, unless the place is spec-free), or the
--- usual recheck ("none", "ask" or "auto").
--- o = { hasPick, pickSpec, currentSpec, specFree, differs, ask, pickedHere }
+-- "spec" is the prompt for another spec's loadout. The other answers are
+-- R.RecheckMode's.
 function R.EnterAction(o)
     if not o.hasPick then return "none" end
     if o.pickSpec ~= nil and o.pickSpec ~= o.currentSpec and not o.specFree then return "spec" end
@@ -530,10 +504,10 @@ function R.EnterAction(o)
 end
 
 -------------------------------------------------------------------------------
---  Page rules (owner 2026-12-09): raid order, the setup checklist and the
---  in-page tour. Texts are English literals; the options layer localizes them.
+--  Page rules for the raid order, the setup checklist and the tour. The
+--  texts stay English here, and the options addon localizes them.
 -------------------------------------------------------------------------------
--- A new list of raids, most bosses first; ties keep the input order.
+-- Ties keep the input order.
 function R.MainRaidFirst(raids, bossCount)
     local out = {}
     for i, raid in ipairs(raids or {}) do out[i] = { raid = raid, idx = i, n = (bossCount and bossCount[raid.id]) or 0 } end
@@ -545,8 +519,6 @@ function R.MainRaidFirst(raids, bossCount)
     return out
 end
 
--- The setup checklist: { key, done, tourStep } per step. s = { enabled, saved,
--- placed, hasSets, hasLoadouts }.
 function R.SetupSteps(forever, s)
     s = s or {}
     if forever then
@@ -563,7 +535,6 @@ function R.SetupSteps(forever, s)
     }
 end
 
--- The in-page tour: { section, anchor, text } per step.
 function R.PageTourSteps(forever)
     if forever then
         return {
@@ -597,8 +568,7 @@ function R.PageTourSteps(forever)
     }
 end
 
--- A spec event while Switch waits: "load" (its spec landed), "drop" (another
--- spec did) or "wait" (no change yet, or the spec is unknown).
+-- "load" means the pick's spec landed, and "drop" means another one did.
 function R.SwitchOnSpec(o)
     local cur = o.currentSpecID
     if cur == nil or cur == o.fromSpecID then return "wait" end
@@ -607,27 +577,24 @@ function R.SwitchOnSpec(o)
 end
 
 -------------------------------------------------------------------------------
---  Category pages (owner 2026-12-07): a category's default covers each of its
---  places with no loadout of its own; a page row edits one place.
+--  Category pages. A category's default covers each of its places that has
+--  no loadout of its own.
 -------------------------------------------------------------------------------
--- The default key a place falls back to: "def:d" (Mythic+ dungeons), "def:a"
--- (arenas), "def:b" (battlegrounds), else nil. Raid bosses fall back to
--- "raid" through the raid check, not here.
+-- Raid bosses fall back to "raid" through the raid check, not here.
 function R.DefaultKeyOf(act)
     local kind = type(act) == "string" and act:match("^([dab]):%d+$")
     return kind and ("def:" .. kind) or nil
 end
 
--- Whether a talent loadout row is the one loaded now: only in the spec you
--- are in (another spec's last-selected loadout is not loaded).
+-- A spec you are not in keeps its last-selected loadout, but that one isn't
+-- loaded.
 function R.LoadoutActive(rowSpecID, currentSpecID, activeConfigID, configID)
     return rowSpecID ~= nil and rowSpecID == currentSpecID and activeConfigID ~= nil
         and activeConfigID == configID
 end
 
--- The default key the engine falls back to on entering a place: DefaultKeyOf,
--- except that the Mythic+ default covers this season's dungeons only
--- (isSeasonDungeon(instanceID)); another dungeon on Mythic swaps nothing.
+-- The Mythic+ default only covers this season's dungeons. Any other Mythic
+-- dungeon swaps nothing.
 function R.FallbackKey(act, isSeasonDungeon)
     local def = R.DefaultKeyOf(act)
     if def == "def:d" then
@@ -637,8 +604,7 @@ function R.FallbackKey(act, isSeasonDungeon)
     return def
 end
 
--- Takes act out of every loadout of a bucket's list, dropping loadouts left
--- holding nothing. True when one held it.
+-- Also drops loadouts left holding nothing. Returns true when one held act.
 function R.ClearPlace(list, act)
     local held = false
     for i = #list, 1, -1 do
@@ -652,8 +618,7 @@ function R.ClearPlace(list, act)
     return held
 end
 
--- Gives act its own picks: out of whichever loadout held it, into the
--- loadout with the same gear and talents (sameTalent(a, b)), else a new one.
+-- Moves act to the loadout with the same gear and talents, or to a new one.
 function R.AssignPlace(list, act, gear, talent, sameTalent)
     R.ClearPlace(list, act)
     for i = 1, #list do

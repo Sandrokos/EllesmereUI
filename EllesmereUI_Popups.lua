@@ -791,8 +791,8 @@ function EllesmereUI:ShowConfirmPopup(opts)
     popup._onCancel = opts.onDismiss or opts.onCancel or nil
     popup._modal = opts.modal and true or false
     popup._noClickAway = opts.noClickAway and true or false
-    -- noClickAway: the popup sits over the game without a backdrop. Clicks,
-    -- camera drags and the wheel outside it reach the world; Escape cancels.
+    -- Clicks, camera drags and the wheel outside the popup reach the
+    -- world. Escape still cancels.
     local through = popup._noClickAway
     popup._dimmer:EnableMouse(not through)
     popup._dimmer:EnableMouseWheel(not through)

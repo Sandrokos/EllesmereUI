@@ -2,16 +2,13 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 -------------------------------------------------------------------------------
 --  EUI_LoadoutTour_Options.lua  --  The Loadout Manager page's guided tour
 --
---  A first-time walk through the page (owner 2026-12-09): a box in the tip
---  callout's look (EllesmereUI.BuildTipCallout) points at each control the
---  page's builders keep in ns.LoadoutTourAnchors, with Back, Next and Skip.
---  A step opens its section (ns.LoadoutSections.Open), waits for the
---  rebuild, scrolls its control into view and points at it; a control the
---  page does not have (no loadouts yet: no first row) falls back to its
---  section's header. It changes nothing but the open sections. Done or Skip
---  sets EllesmereUIDB.loadoutTourSeen; combat, closing the panel or leaving
---  the page end it unseen. The steps are ns.LoadoutRules.PageTourSteps.
---  ns.LoadoutTour = { MaybeStart(), Start(force, fromStep), Stop(markSeen), Running() }
+--  Points a box at each of the page's controls, which the page's builders
+--  keep in ns.LoadoutTourAnchors. A step opens its section, waits for the
+--  rebuild and scrolls its control into view. If the control isn't there,
+--  it points at the section's header.
+--
+--  Done or Skip marks the tour as seen. Combat, closing the panel or
+--  leaving the page ends it unseen.
 -------------------------------------------------------------------------------
 local ADDON_NAME = "EllesmereUIAuraBuffReminders"
 local ns = EllesmereUI._ModuleNS[ADDON_NAME]
@@ -20,17 +17,17 @@ if not (ns and ns.Loadouts and ns.LoadoutRules and ns.LoadoutSections) then retu
 local MODULE = ADDON_NAME
 local PAGE_NAME = "Loadout Manager"
 local BOX_W, ARROW = 360, 16
-local BG_R, BG_G, BG_B = 0.077, 0.068, 0.058 -- the tip callout's background
+local BG_R, BG_G, BG_B = 0.077, 0.068, 0.058 -- same as the tip callout
 local BTN_W, BTN_H, PAD = 64, 22, 12
 -- Room kept above a control scrolled into view.
 local SCROLL_MARGIN = 60
 -- Room kept between the box and the content's sides.
 local EDGE = 8
 
--- Tour state: running, the steps, the step shown, the box and its parts.
+-- A new token cancels a step still waiting on a rebuild.
 local T = { token = 0 }
 local Tour = {}
-local Place -- below: the box shown for the current step
+local Place -- forward, defined below
 ns.LoadoutTour = Tour
 
 local function Ready()
@@ -42,7 +39,7 @@ end
 
 function Tour.Running() return T.running and true or false end
 
--- The callout's arrow: a rotated square whose inner half the box edge clips.
+-- A rotated square whose inner half the box edge clips.
 local function ArrowTex(holder, layer, sub, size, r, g, b, a)
     local t = holder:CreateTexture(nil, layer, nil, sub)
     t:SetSize(size, size)
@@ -84,8 +81,8 @@ end
 local function BuildBox()
     local accent = EllesmereUI.ELLESMERE_GREEN
     local box = CreateFrame("Frame", nil, EllesmereUI._panelBody)
-    -- The panel's own strata, far above its page content (levels ~100-200) and
-    -- below the dropdown lists (FULLSCREEN_DIALOG), so an open list covers the box.
+    -- Above the page's content, but below the dropdown lists so an open
+    -- list covers the box.
     box:SetFrameStrata("DIALOG")
     box:SetFrameLevel(400)
     box:SetWidth(BOX_W)
@@ -115,11 +112,12 @@ local function BuildBox()
     count:SetPoint("CENTER", box, "BOTTOMLEFT", BOX_W / 2, PAD + BTN_H / 2)
     box._count = count
 
-    -- The panel closing (or folding) hides the box: the tour ends unseen.
+    -- Closing or folding the panel hides the box, which ends the tour
+    -- unseen.
     box:SetScript("OnHide", function()
         if T.running and not T.hiding then Tour.Stop(false) end
     end)
-    -- A scrolled page: the box follows its control, or centres once it leaves.
+    -- The box follows its control while the page scrolls.
     EllesmereUI._scrollFrame:HookScript("OnVerticalScroll", function()
         if T.running then Place() end
     end)
@@ -127,8 +125,7 @@ local function BuildBox()
     return box
 end
 
--- The step's control, else its section's header (the page builder keeps
--- each section card's header as "section:<key>"); nil: the box centres.
+-- Falls back to the section's header. With neither, the box centres.
 local function Anchor(step)
     local anchors = ns.LoadoutTourAnchors
     if not anchors then return nil end
@@ -139,7 +136,7 @@ local function Anchor(step)
     return nil
 end
 
--- The anchor's whole height inside the scroll area, shown.
+-- Whether the whole anchor is visible.
 local function OnScreen(a)
     if not (a and a.IsVisible and a:IsVisible()) then return false end
     local sf = EllesmereUI._scrollFrame
@@ -147,8 +144,7 @@ local function OnScreen(a)
     return (top and bottom and at and ab and ab >= bottom - 1 and at <= top + 1) and true or false
 end
 
--- Scrolls the page so the anchor shows with room for the box under it,
--- unless it already shows with room under or over it.
+-- Leaves the page alone when the anchor already shows with room for the box.
 local function ScrollTo(a)
     local sf = EllesmereUI._scrollFrame
     local child = sf and sf:GetScrollChild()
@@ -165,8 +161,7 @@ local function ScrollTo(a)
     EllesmereUI.SmoothScrollTo((ct - at) / s - SCROLL_MARGIN)
 end
 
--- Fills the box for the step shown and points it at that step's control;
--- a control out of view centres it on the content.
+-- Centres the box when its control is out of view.
 function Place()
     local box, step = T.box, T.steps and T.steps[T.index]
     if not (T.running and box and step) then return end
@@ -191,8 +186,9 @@ function Place()
     local a = Anchor(step)
     if a and OnScreen(a) then
         local gap = ARROW - 2
-        -- Kept inside the content's width (the Enable switch sits at its
-        -- right edge); the arrow stays on the control.
+        -- The Enable switch sits at the right edge, so the box
+        -- shifts to stay inside the content while its arrow stays on
+        -- the control.
         local dx = 0
         local ax = a:GetCenter()
         local l, r = sf:GetLeft(), sf:GetRight()
@@ -224,9 +220,8 @@ function Place()
     if not box:IsShown() then EllesmereUI.ShowTipCallout(box) end
 end
 
--- After the step's section is open and the page built: its control scrolled
--- into view, the box on it. A page still building (no anchors yet) shows it
--- once it is built (MaybeStart).
+-- A page still building has no anchors yet. MaybeStart shows the step once
+-- it is built.
 local function ShowStep(token)
     if T.token ~= token or not T.running then return end
     if not Ready() then return end
@@ -237,7 +232,7 @@ local function ShowStep(token)
     if a then ScrollTo(a) end
 end
 
--- Shows step i: its section opened first (a rebuild), the box after it.
+-- Opens the step's section first, which rebuilds the page.
 function Tour.Go(i)
     if not T.running then return end
     if i > #T.steps then return Tour.Stop(true) end
@@ -252,9 +247,8 @@ end
 local events = CreateFrame("Frame")
 events:SetScript("OnEvent", function() Tour.Stop(false) end)
 
--- force: the checklist's "Show me" and "?", and /elm tour (also once seen);
--- fromStep: the step it starts at. The panel not on the Loadout Manager yet
--- (/elm tour opening it): the page's build starts it.
+-- force runs it even once seen. If the page isn't up yet, its build starts
+-- the tour.
 function Tour.Start(force, fromStep)
     if InCombatLockdown() or EllesmereUI._prebuilding then return end
     if not force and EllesmereUIDB and EllesmereUIDB.loadoutTourSeen then return end
@@ -268,14 +262,13 @@ function Tour.Start(force, fromStep)
     local wasRunning = T.running
     T.running = true
     events:RegisterEvent("PLAYER_REGEN_DISABLED")
-    -- Off, the page holds only GENERAL: the build keeps the other sections
-    -- while the tour runs.
+    -- While the manager is off the page only has GENERAL. This rebuild
+    -- adds the sections the tour points at.
     if not wasRunning and not ns.Loadouts.DB().enabled then EllesmereUI:RefreshPage(true) end
     Tour.Go(math.max(1, math.min(tonumber(fromStep) or 1, #T.steps)))
 end
 
--- markSeen: Done or Skip. quiet: the module or page is being left, so the
--- page is not built again here (it is as it comes back).
+-- quiet means the page is being left, so we don't rebuild it here.
 function Tour.Stop(markSeen, quiet)
     T.pending, T.pendingStep = nil, nil
     if not T.running then return end
@@ -288,9 +281,8 @@ function Tour.Stop(markSeen, quiet)
         T.box:Hide()
         T.hiding = nil
     end
-    -- The page drops the other sections again while the Loadout Manager is
-    -- off: now (a closed panel builds it at its next show), or as the kept
-    -- page comes back.
+    -- The other sections go away again while the manager is off. A page
+    -- that isn't showing drops them when it comes back.
     if not ns.Loadouts.DB().enabled then
         if not quiet and EllesmereUI:GetActiveModule() == MODULE and EllesmereUI:GetActivePage() == PAGE_NAME then
             EllesmereUI:RefreshPage(true)
@@ -300,9 +292,8 @@ function Tour.Stop(markSeen, quiet)
     end
 end
 
--- After each real build of the page (and each restore of the kept page or
--- panel show on it): the running tour points at the fresh controls;
--- otherwise a pending /elm tour, or the first-time start.
+-- Runs after each build or return of the page. A running tour points at the
+-- new controls. Otherwise a pending or first-time tour starts.
 function Tour.MaybeStart()
     if EllesmereUI._prebuilding or not Ready() then return end
     if T.running then
@@ -324,7 +315,7 @@ EllesmereUI:RegisterOnShow(function()
 end)
 EllesmereUI:RegisterOnHide(function() Tour.Stop(false) end)
 
--- Another page of the module: the tour ends unseen.
+-- Leaving for another page ends the tour unseen.
 hooksecurefunc(EllesmereUI, "SelectPage", function()
     if T.running and EllesmereUI:GetActivePage() ~= PAGE_NAME then Tour.Stop(false, true) end
 end)

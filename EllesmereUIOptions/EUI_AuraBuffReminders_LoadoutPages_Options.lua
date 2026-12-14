@@ -1,15 +1,10 @@
 if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_ClientGate.lua)
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_LoadoutPages_Options.lua  --  The Loadout Manager's
---  ACTIVITIES section (retail, owner 2026-12-09)
+--  ACTIVITIES section (retail)
 --
---  EUI_AuraBuffReminders_Loadouts_Options.lua calls ns._BuildLoadoutCategory
---  for the section's body: a controls row (Show: All specs or one spec, and
---  the Dungeons | Raids | PvP | Other switcher, each with how many places in
---  it have their own pick), then the category's table: its Default row, then
---  one row per place (a raid's bosses each have their own). Each row has one
---  picker: Default (its Default row's loadout, shown grey) or a saved loadout
---  (LM.Saved). PlaceRow builds one row.
+--  Shows one category at a time, with its Default row first and then a row
+--  per place. Each row picks a saved loadout or falls back to the Default.
 -------------------------------------------------------------------------------
 local ADDON_NAME = "EllesmereUIAuraBuffReminders"
 local ns = EllesmereUI._ModuleNS[ADDON_NAME]
@@ -20,15 +15,15 @@ local CreateFrame = EllesmereUI._Pool.CreateFrame
 local PP = EllesmereUI.PanelPP
 local DIM = EllesmereUI.COLOR_CODES.DIM
 
--- The pickers' own keys (a loadout's key is "lo:<id>").
+-- A loadout's own key is "lo:<id>".
 local DEFAULT, NONE, NEW = "__default__", "__none__", "__new__"
-local ANY = "any" -- gear-only loadouts' group
+local ANY = "any" -- the group of gear-only loadouts
 
--- The Show filter ("all" or a spec ID) and the category shown, kept for the session.
+-- Both keep for the session.
 local pageFilter = "all"
 local pageCategory = "dungeons"
 local CATEGORIES = { "dungeons", "raids", "pvp", "other" }
--- The season raids folded shut, by instance ID (missing = open), for the session.
+-- Keyed by instance ID, and a missing one is open. Kept for the session.
 local raidFolded = {}
 local Rules = ns.LoadoutRules
 
@@ -41,8 +36,7 @@ local PICK_W, SHOW_W, SEG_W, SEG_H = 300, 180, 110, 26
 local Text, SpecIcon = ns.CardText, ns.SpecIcon
 
 -------------------------------------------------------------------------------
---  The loadouts the pickers offer, read again once per frame, grouped
---  by spec (ns.LoadoutGroups).
+--  The loadouts the pickers offer, read once per frame
 -------------------------------------------------------------------------------
 local choices, choicesAt
 local function Choices()
@@ -54,20 +48,19 @@ local function Choices()
     return choices
 end
 
--- A loadout's icon: its spec's, else (gear-only) its set's.
+-- A gear-only loadout uses its set's icon.
 local function LoadoutIcon(lo, c)
     if not lo then return nil end
     return SpecIcon(lo.specID) or (lo.gear and c.setIcons[lo.gear]) or nil
 end
 
 -------------------------------------------------------------------------------
---  One place's row: its name, and one picker at the right. opts:
---    isDefault  a category's Default row (green bar; its first choice is None)
---    indent     indented under a sub-header (a raid's bosses)
---    shade      the alternating row shade
---    first      the table's first row (the tour's "table" anchor)
---  A place row's first choice is "Default (<its Default's loadout>)"; a place
---  with no Default (Other, older raids) offers None. Returns y below the row.
+--  One place's row. opts.isDefault marks a category's Default row, indent a
+--  raid's boss, shade every other row, and first the row the tour points
+--  at. Returns y below the row.
+--
+--  Places without a Default, in Other and the older raids, offer None
+--  instead.
 -------------------------------------------------------------------------------
 local function PlaceRow(parent, y, act, label, opts)
     opts = opts or {}
@@ -86,7 +79,6 @@ local function PlaceRow(parent, y, act, label, opts)
         PP.Point(bar, "BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
     end
 
-    -- The name, cut short of the picker.
     local x = SIDE_PAD + (opts.indent and INDENT or 0)
     local nameFS = Text(row, opts.indent and 13 or 14, 1, 1, 1, 1)
     if isDefault then nameFS:SetTextColor(eg.r, eg.g, eg.b, 1) end
@@ -94,7 +86,7 @@ local function PlaceRow(parent, y, act, label, opts)
     nameFS:SetText(label)
     local maxW = row:GetWidth() - x - SIDE_PAD - PICK_W - 16
     if maxW > 0 and nameFS:GetStringWidth() > maxW then nameFS:SetWidth(maxW) end
-    -- The picks other specs keep here from the old per-spec loadouts.
+    -- Picks that other specs keep here from the old per-spec loadouts.
     local others = SL.OtherPicks(act)
     if #others > 0 then
         local parts = {}
@@ -111,7 +103,6 @@ local function PlaceRow(parent, y, act, label, opts)
         end
     end
 
-    -- The picker's choices.
     local values, order, icons = { _noLoc = true }, {}, {}
     if defKey then
         local d = SL.Get(SL.PlaceFor(defKey))
@@ -152,14 +143,15 @@ local function PlaceRow(parent, y, act, label, opts)
         if id then return "lo:" .. id end
         return defKey and DEFAULT or NONE
     end
-    -- Every write goes through SL, which builds the page again (LM._Edited).
+    -- Every write through SL builds the page again.
     local dd, ddLbl = EllesmereUI.BuildDropdownControl(row, PICK_W, row:GetFrameLevel() + 2, values, order,
         Cur, function(v)
             if v == DEFAULT or v == NONE then
                 SL.SetPlace(act, nil)
             else
                 local id = tonumber(tostring(v):match("^lo:(%d+)$"))
-                -- The same pick again leaves the other specs' alone.
+                -- Picking the same one again must not clear
+                -- the other specs' picks.
                 if id and id ~= SL.PlaceFor(act) then SL.SetPlace(act, id) end
             end
         end)
@@ -175,8 +167,6 @@ local function PlaceRow(parent, y, act, label, opts)
     ddIcon:SetPoint("LEFT", dd, "LEFT", 10, 0)
     ddIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
-    -- The pick as the button shows it: the loadout with its icon, else
-    -- grey "Default: <loadout>" (or None). Read again on every repaint.
     local function Paint()
         local own = SL.Get(SL.PlaceFor(act))
         local icon = own and LoadoutIcon(own, Choices())
@@ -200,8 +190,7 @@ local function PlaceRow(parent, y, act, label, opts)
 end
 
 -------------------------------------------------------------------------------
---  The places of a category with a pick of their own count on its button
---  (the Default rows do not).
+--  Counts for the category buttons. The Default rows don't count.
 -------------------------------------------------------------------------------
 local function CategoryActs(category)
     local acts = {}
@@ -221,8 +210,6 @@ local function CategoryActs(category)
     return acts
 end
 
--- The controls row: Show (All specs, then each spec) and the
--- category switcher.
 local function BuildControls(parent, y)
     local row = CreateFrame("Frame", nil, parent)
     PP.Size(row, parent:GetWidth() - EllesmereUI.CONTENT_PAD * 2, CTRL_H)
@@ -253,7 +240,7 @@ local function BuildControls(parent, y)
     PP.Size(showDD, SHOW_W, 28)
     PP.Point(showDD, "LEFT", showFS, "RIGHT", 10, 0)
     showDD._ttText = "Lists one spec's loadouts in the pickers (gear-only loadouts always show)."
-    showDD._undoView = true -- a view switch: no undo step, no barrier
+    showDD._undoView = true -- a view switch, not a setting
     if ns.LoadoutTourAnchors then ns.LoadoutTourAnchors.filter = showDD end
 
     local names = {
@@ -280,8 +267,8 @@ local function BuildControls(parent, y)
 end
 
 -------------------------------------------------------------------------------
---  The ACTIVITIES section's body. The search pre-build indexes none of it
---  (the rows are the player's picks, not settings).
+--  The ACTIVITIES section's body. The search index skips it, because these
+--  rows are the player's picks and not settings.
 -------------------------------------------------------------------------------
 function ns._BuildLoadoutCategory(parent, y)
     if EllesmereUI._prebuilding then return y end
@@ -306,7 +293,6 @@ function ns._BuildLoadoutCategory(parent, y)
         shade = false
     end
 
-    -- A season raid's header, folded by a click.
     local function RaidHeader(raid)
         y = y - GROUP_GAP
         local row = CardRow(parent, y, SUB_H, false)
@@ -372,7 +358,6 @@ function ns._BuildLoadoutCategory(parent, y)
         Row(Label("world"), "world")
     end
 
-    -- The hint under a table with a Default row.
     if category ~= "other" then
         local holder = CreateFrame("Frame", nil, parent)
         PP.Size(holder, parent:GetWidth() - EllesmereUI.CONTENT_PAD * 2, 30)

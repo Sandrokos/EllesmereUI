@@ -2,17 +2,9 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 if EllesmereUI and EllesmereUI.IS_FOREVER then return end -- WoW Forever: no saved talent loadouts
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_SaveLoadoutButton.lua  --  Save / Update Loadout
---  The talent screen's button (Loadout Manager, owner 2026-12-09; its own
---  setting, Save Loadout Button, off until switched on): it saves
---  the selected talents, the runes on now and what you wear as a saved
---  loadout, or updates the loadout(s) on those talents from what you have on.
---    no loadout on the talents  -> "Save Loadout": a name prompt, then a new
---                                  loadout with a new gear set
---    one loadout                -> "Update Loadout": that loadout
---    several                    -> "Update Loadout": a menu of their names
---  /elm save does the same (ns.Loadouts.PromptSaveLoadout). The update path
---  for one loadout is ns.Loadouts.UpdateLoadout(id), also used by the
---  Loadouts section's "Update from what I have on".
+--  The talent screen's button. It saves the selected talents, the runes on
+--  now and what you wear as a loadout, or updates the one already on those
+--  talents. With several, a menu asks which. /elm save does the same.
 -------------------------------------------------------------------------------
 local _, ns = ...
 local LM = ns.Loadouts
@@ -20,7 +12,6 @@ local SL = ns.SavedLoadouts
 local R = ns.LoadoutRules
 if not (LM and SL and R) then return end
 
--- Chat lines go through the Loadout Manager's Chat Messages setting.
 local function Print(msg, kind) LM.Say(msg, kind) end
 
 local FAILURES = {
@@ -34,10 +25,10 @@ local function Fail(why)
     Print(EllesmereUI.L(FAILURES[why] or FAILURES.noloadout), "warning")
 end
 
-local UpdateButton -- forward: the talent panel's button (below)
+local UpdateButton -- forward, defined below
 local function Changed() if UpdateButton then UpdateButton() end end
 
--- The Starter Build is on (it has no saved talent loadout to point at).
+-- The Starter Build has no saved talent loadout to point at.
 local function StarterActive(configID)
     local ok, on = pcall(C_ClassTalents.GetStarterBuildActive)
     if ok and on then return true end
@@ -45,8 +36,7 @@ local function StarterActive(configID)
     return consts ~= nil and configID ~= nil and configID == consts.STARTER_BUILD_TRAIT_CONFIG_ID
 end
 
--- The selected saved talent loadout of your spec and the spec, or nil and
--- why ("noloadout" or "starter").
+-- Returns the config ID and the spec, or nil with "noloadout" or "starter".
 local function ActiveConfig()
     local spec = LM.GetCurrentSpecID()
     if not spec then return nil, "noloadout" end
@@ -56,8 +46,8 @@ local function ActiveConfig()
     return configID, spec
 end
 
--- The runes on now, or nil while the Omnium Folio is locked (a locked
--- Folio reads as no runes; that must not wipe saved ones).
+-- A locked Folio reads as no runes, and that must not wipe saved ones. So
+-- this is nil while it is locked.
 local function CaptureRunes()
     if not (ns.Folio and ns.Folio.ConfigID and ns.Folio.ConfigID()) then return nil end
     return ns.Folio.Capture() or {}
@@ -67,22 +57,19 @@ end
 -- Update: one saved loadout from what you have on
 -- -----------------------------------------------------------------------------
 
--- A write to the saved loadouts: an undo step while the options page is open
--- (its LM._UndoStep, there once the options have loaded), else just the write.
+-- An undo step once the options addon has loaded, else just the write.
 local function Write(label, undoable, fn)
     if LM._UndoStep then return LM._UndoStep(label, undoable, fn) end
     fn()
 end
 
--- Ends an update: the loadout's runes (when the Folio could be read) and,
--- for a new set, its gear; then one chat line names what was updated.
 local function FinishUpdate(lo, setName, isNew)
     local runes = CaptureRunes()
     local fields = {}
     if isNew then fields.gear = setName end
     if runes then fields.runes = next(runes) and runes or false end
-    -- What you wear went over a set that exists: the game keeps no copy of it,
-    -- so undo cannot take that update back.
+    -- The game keeps no copy of a set we write over, so undo can't take
+    -- that back.
     Write("Update Loadout", isNew, function()
         if next(fields) then SL.Edit(lo.id, fields) end
     end)
@@ -99,15 +86,13 @@ local function FinishUpdate(lo, setName, isNew)
     Print(msg, "info")
 end
 
--- A new set from what you wear, named after the loadout; the loadout then
--- uses it (others on the old set keep it).
+-- Other loadouts on the old set keep it.
 local function UpdateAsNew(lo)
     local setName, why = SL.SaveWorn(lo.name, lo.specID)
     if not setName then return Fail(why) end
     FinishUpdate(lo, setName, true)
 end
 
--- What you wear into the loadout's own set.
 local function UpdateInto(lo)
     local ok, why = SL.SaveWornInto(lo.gear)
     if why == "missing" then return UpdateAsNew(lo) end
@@ -115,10 +100,8 @@ local function UpdateInto(lo)
     FinishUpdate(lo, lo.gear, false)
 end
 
--- The shared-set prompt: Cancel / Update Gear Set / Create New Gear Set.
--- Built from the core popup parts (BuildPopupShell, MakePopupButton): the
--- options addon (BuildPopupButton) is load-on-demand and may be absent
--- while Blizzard's talent screen is open.
+-- The options addon's BuildPopupButton may not be loaded while the talent
+-- screen is open, so this uses the core popup parts.
 local shared -- { dimmer, popup, title, body, buttons, onPick }
 local SHARED_W, BTN_W, BTN_GAP = 450, 135, 10
 local function BuildSharedPrompt()
@@ -145,7 +128,6 @@ local function BuildSharedPrompt()
     s.body:SetPoint("TOP", s.title, "BOTTOM", 0, -10)
     local eg = EllesmereUI.ELLESMERE_GREEN
     local x0 = -(BTN_W + BTN_GAP)
-    -- Cancel dim; the two actions in the accent.
     local defs = {
         { key = "cancel", text = "Cancel", dim = true },
         { key = "into", text = "Update Gear Set" },
@@ -174,7 +156,7 @@ local function BuildSharedPrompt()
     return s
 end
 
--- users: the names of the other loadouts on the set.
+-- users are the other loadouts' names.
 local function ShowSharedPrompt(lo, users, onPick)
     local s = BuildSharedPrompt()
     if EllesmereUI.HideWidgetTooltip then EllesmereUI.HideWidgetTooltip() end
@@ -188,10 +170,8 @@ local function ShowSharedPrompt(lo, users, onPick)
     s.dimmer:Show()
 end
 
--- Updates saved loadout id from what you have on (owner 2026-12-09): its
--- gear by R.GearUpdateMode -- no set yet ("new"), a set only it uses
--- ("silent"), or one other loadouts share ("ask": Cancel, Update Gear Set or
--- Create New Gear Set) -- and its runes. A chat line names what was updated.
+-- Updates a loadout's gear and runes from what you have on. A gear set that
+-- other loadouts share asks first.
 function LM.UpdateLoadout(id)
     local lo = SL.Get(id)
     if not lo then return end
@@ -236,9 +216,7 @@ local function SaveNew(configID, specID, talentName, name)
     Print(msg, "info")
 end
 
--- What the button and /elm save do for the selected talents: no loadout on
--- them saves one; one updates it; several open a menu to choose (owner; /elm
--- save has no button, so the menu opens at the cursor).
+-- /elm save has no button to anchor to, so its menu opens at the cursor.
 function LM.PromptSaveLoadout(owner)
     if not LM.DB().enabled then return Fail("off") end
     local configID, specID = ActiveConfig()
@@ -272,23 +250,21 @@ function LM.PromptSaveLoadout(owner)
 end
 
 -------------------------------------------------------------------------------
---  The talent panel's button, in the bottom bar between the search box and
---  Apply Changes (owner 2026-12-07). Nothing is built, hooked or registered
---  until the Loadout Manager and Save Loadout Button are on (LM._OnEnabled, from
---  the engine); either switched off again, the button hides and its events go. It reads "Update Loadout" once a saved loadout uses the selected talents.
+--  The talent panel's button, between the search box and Apply Changes.
+--  Nothing is built or hooked until the Loadout Manager and Save Loadout
+--  Button are both on.
 -------------------------------------------------------------------------------
 local button, buttonLabel
 local function Enabled()
     local db = LM.DB()
     return db.enabled and db.saveButton and true or false
 end
--- What can change the selected talents, their loadouts or a set while the
--- panel shows.
+-- What can change the button's label while the panel shows.
 local WATCH_EVENTS = { "TRAIT_CONFIG_LIST_UPDATED", "TRAIT_CONFIG_UPDATED", "ACTIVE_COMBAT_CONFIG_CHANGED",
     "SELECTED_LOADOUT_CHANGED", "PLAYER_SPECIALIZATION_CHANGED", "EQUIPMENT_SETS_CHANGED" }
 local watcher = CreateFrame("Frame")
 
--- The saved loadouts on the selected talents (none for the Starter Build).
+-- The Starter Build has none.
 local function SelectedIDs()
     local configID = ActiveConfig()
     return configID and SL.OnConfig(configID) or {}
@@ -307,9 +283,9 @@ local function CreateButton()
     local dropdown = talents and talents.LoadSystem and talents.LoadSystem.Dropdown
     if button or not dropdown then return end
     button = CreateFrame("Button", nil, talents)
-    -- Centred in the gap between the search box and Apply Changes, on their
-    -- row (owner 2026-12-07); under the dropdown where either is missing. In
-    -- the accent style: the plain dark button was hard to see on the bar.
+    -- Sits on the row of the search box and Apply Changes, or under the
+    -- dropdown where either is missing. The plain dark button was hard
+    -- to see on the bar, so this uses the accent style.
     button:SetSize(120, 22)
     local search, apply = talents.SearchBox, talents.ApplyButton
     if search and apply then
@@ -355,9 +331,8 @@ local function CreateButton()
     talents:HookScript("OnHide", function() watcher:UnregisterAllEvents() end)
 end
 
--- The Loadout Manager or the button's setting was switched on or off (or is on
--- at login): the button and its events follow. Blizzard's talent screen loads on demand; its load is
--- waited for only while both are on.
+-- Blizzard's talent screen loads on demand. We only wait for it while both
+-- settings are on.
 local loader = CreateFrame("Frame")
 function LM._OnEnabled()
     local on = Enabled()
@@ -375,5 +350,5 @@ end
 loader:SetScript("OnEvent", function(_, _, addon)
     if addon == "Blizzard_PlayerSpells" then LM._OnEnabled() end
 end)
--- The engine calls it at login; loaded later than that, it starts here.
+-- The engine calls this at login. If we load later than that, we start here.
 if IsLoggedIn() and Enabled() then LM._OnEnabled() end

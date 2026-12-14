@@ -1,23 +1,11 @@
 if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_ClientGate.lua)
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_LoadoutDialog_Options.lua  --  The loadout dialog
---  (retail, Loadout Manager, owner 2026-12-09)
+--  (retail)
 --
---  Add Loadout / Edit Loadout: one saved loadout (LM.Saved) from four rows.
---    Name      empty, the picked talents' name its placeholder (and, saved
---              empty, the loadout's name)
---    Talents   your saved talent loadouts grouped by spec, their spec icons,
---              your selected one first, then None
---    Runes     "Use the runes I have on" (Add's default), "No runes", and in
---              Edit "Keep saved runes" (its default). Hidden while the
---              Omnium Folio is locked: Edit keeps the saved runes, Add saves
---              none.
---    Gear Set  "Save what I'm wearing as a new set" (Add's default; the set
---              takes the loadout's name), each set, None. Edit defaults to
---              the loadout's set.
---  Save Loadout writes it (a refusal shows in the dialog, which stays open);
---  Cancel, Escape or a click outside close it.
---  ns.ShowLoadoutDialog(id or nil, onSaved(id)): nil adds, an id edits.
+--  Adds or edits one saved loadout. ns.ShowLoadoutDialog(nil, onSaved) adds
+--  one, and an id edits that one. The Runes row is hidden while the Omnium
+--  Folio is locked. Edit keeps the saved runes then, and Add saves none.
 -------------------------------------------------------------------------------
 local ADDON_NAME = "EllesmereUIAuraBuffReminders"
 local ns = EllesmereUI._ModuleNS[ADDON_NAME]
@@ -35,7 +23,6 @@ local CTRL_H = 34
 local CHIP, CHIP_GAP, CHIP_MAX = 20, 4, 8
 local NONE, NEW = "__none__", "__new__"
 
--- Why Save Loadout refused, shown in the dialog.
 local REFUSALS = {
     combat = "Cannot save gear in combat.",
     full = "The Equipment Manager is full.",
@@ -44,25 +31,23 @@ local REFUSALS = {
     gone = "That loadout no longer exists.",
 }
 
-local d -- the dialog, built on first use
--- This show's picks: editing (a loadout id or nil), talent (a key of
--- d.talentInfo or NONE), runes ("use", "none" or "keep"), gear (NEW, NONE or
--- a set name), onSaved.
+local d -- built on first use
+-- What is picked in the dialog now. talent is a key of d.talentInfo or NONE,
+-- runes is "use", "none" or "keep", and gear is NEW, NONE or a set name.
 local state = {}
 
 local function Font(parent, size, r, g, b, a)
     return EllesmereUI.MakeFont(parent, size, nil, r, g, b, a)
 end
 
--- A shared widget's text (a dropdown's label, a popup button's text) one size up
--- for this dialog, keeping its face and flags.
+-- One size up from the shared widget, keeping its face and flags.
 local function Resize(fs, size)
     if not fs or not fs.GetFont then return end
     local face, _, flags = fs:GetFont()
     if face then fs:SetFont(face, size, flags or "") end
 end
 
--- Refills a dropdown's values and order in place (its menu options stay).
+-- Refills in place, and the list keeps its menu options.
 local function Refill(values, order)
     for k in pairs(values) do
         if k ~= "_menuOpts" and k ~= "_noLoc" then values[k] = nil end
@@ -72,12 +57,10 @@ end
 
 local function FolioUnlocked() return LM.FolioUnlocked() and true or false end
 
--- The picked talents ({ configID, specID, name }) or nil.
 local function TalentPick()
     return state.talent ~= NONE and d.talentInfo[state.talent] or nil
 end
 
--- The name a loadout saved with an empty Name takes.
 local function DefaultName()
     local t = TalentPick()
     if t then return t.name end
@@ -96,10 +79,9 @@ end
 -------------------------------------------------------------------------------
 --  The pickers' lists, read again on each show
 -------------------------------------------------------------------------------
--- Talents: each spec's loadouts, the same order in every spec (yours noted
--- "(selected)"), a divider between, then None. A saved pick no list holds
--- stays (red "(missing)" once the lists have loaded). Returns a new loadout's
--- pick: your selected one, else your spec's first, else the first.
+-- Every spec's loadouts in the same order, then None. A saved pick that is
+-- gone stays in the list as missing. Returns the pick for a new loadout,
+-- which is your selected one if you have one.
 local function FillTalents(lo)
     local values, order, info, icons = d.talentValues, d.talentOrder, d.talentInfo, d.talentIcons
     Refill(values, order)
@@ -117,7 +99,8 @@ local function FillTalents(lo)
         local key = tostring(t.configID)
         info[key] = { configID = t.configID, specID = specID, name = t.name }
         icons[key] = ns.SpecIcon(specID)
-        -- The note rides in the text: the menu's icon sits where a note would.
+        -- The menu's icon sits where a note would go, so the note is
+        -- part of the text.
         values[key] = note and (t.name .. "  " .. DIM .. note .. "|r") or t.name
         order[#order + 1] = key
     end
@@ -139,8 +122,8 @@ local function FillTalents(lo)
         local key = tostring(lo.configID)
         local name = tostring(lo.talentName or lo.configID)
         info[key] = { configID = lo.configID, specID = lo.specID, name = name }
-        -- Red only once the game's lists have loaded (right after login an
-        -- empty list is not proof).
+        -- Right after login an empty list proves nothing, so this
+        -- waits for the game's lists.
         values[key] = LM.SavedTalentMissing(lo.configID)
             and (EllesmereUI.COLOR_CODES.BAD .. name .. " (" .. EllesmereUI.L("missing") .. ")|r") or name
         order[#order + 1] = key
@@ -151,9 +134,7 @@ local function FillTalents(lo)
     return active or pick
 end
 
--- Gear Set: a new set from what you wear, each set, None. A saved set the
--- Equipment Manager does not list stays (red "(missing)" once its cache is
--- ready).
+-- A saved set that is gone stays in the list as missing.
 local function FillGear(lo)
     local values, order, icons = d.gearValues, d.gearOrder, d.gearIcons
     Refill(values, order)
@@ -188,7 +169,6 @@ local function PaintRadios()
     for key, r in pairs(d.radios) do r.apply(state.runes == key, r.btn:IsMouseOver()) end
 end
 
--- The runes on now, as chips.
 local function PaintRunesNow()
     local list = ns.Folio.Describe(ns.Folio.Capture())
     for i = 1, CHIP_MAX do
@@ -223,7 +203,7 @@ local function Layout()
     Place(d.nameRow, CTRL_H)
     Place(d.talentRow, CTRL_H)
     if FolioUnlocked() then
-        -- "Keep saved runes" only in Edit; the radios sit left to right.
+        -- "Keep saved runes" only shows in Edit.
         local x = 0
         for _, key in ipairs({ "keep", "use", "none" }) do
             local r = d.radios[key]
@@ -274,7 +254,7 @@ local function Save()
         end
     end
 
-    -- Runes: hidden while the Folio is locked (Edit keeps, Add saves none).
+    -- The row is hidden while the Folio is locked.
     local runes = FolioUnlocked() and state.runes or (editing and "keep" or "none")
     if runes == "use" then
         local now = ns.Folio.Capture()
@@ -295,7 +275,8 @@ local function Save()
     end
     if name then fields.name = name end
 
-    -- One undo step, with the place that takes a new loadout (onSaved).
+    -- onSaved can pick the loadout for a place, and that belongs to the
+    -- same undo step.
     local id = editing
     local onSaved = state.onSaved
     ns.Loadouts._UndoStep(editing and "Edit Loadout" or "Add Loadout", true, function()
@@ -337,7 +318,6 @@ local function Build()
     d.title = Font(popup, 20, 1, 1, 1, 1)
     d.title:SetPoint("TOPLEFT", popup, "TOPLEFT", SIDE, -24)
 
-    -- Name.
     d.nameRow = Row(CTRL_H)
     Label(d.nameRow, "Name")
     local box = CreateFrame("Frame", nil, d.nameRow)
@@ -364,7 +344,6 @@ local function Build()
     d.editBox = eb
 
     local level = popup:GetFrameLevel() + 4
-    -- Talents.
     d.talentRow = Row(CTRL_H)
     Label(d.talentRow, "Talents")
     d.talentValues._menuOpts = { parent = popup, icon = function(key)
@@ -382,7 +361,6 @@ local function Build()
     PP.Point(d.talentDD, "TOPLEFT", d.talentRow, "TOPLEFT", CTRL_X, 0)
     d.talentDD._ttText = "The saved talent loadout this loadout loads. It sets the loadout's spec."
 
-    -- Runes: the runes on now, then the radios.
     d.runesRow = Row(CTRL_H + 34)
     Label(d.runesRow, "Runes")
     local strip = CreateFrame("Frame", nil, d.runesRow)
@@ -427,7 +405,6 @@ local function Build()
     Radio("use", "Use the runes I have on")
     Radio("none", "No runes")
 
-    -- Gear Set.
     d.gearRow = Row(CTRL_H + 18)
     Label(d.gearRow, "Gear Set")
     d.gearValues._menuOpts = { parent = popup, icon = function(key)
@@ -453,7 +430,6 @@ local function Build()
     d.errorFS:SetWidth(CTRL_W)
     d.errorFS:SetJustifyH("LEFT")
 
-    -- Cancel, Save Loadout.
     local save = EllesmereUI.BuildPopupButton(popup, BTN_W, BTN_H, "Save Loadout", function() Save() end)
     save:SetPoint("BOTTOMRIGHT", popup, "BOTTOMRIGHT", -SIDE, 18)
     local cancel = EllesmereUI.BuildPopupButton(popup, BTN_W, BTN_H, "Cancel", function() Close() end)
@@ -485,7 +461,6 @@ function ns.ShowLoadoutDialog(id, onSaved)
         state.gear = lo.gear or NONE
         state.runes = "keep"
     else
-        -- Add: your selected talent loadout, the runes on now, a new set.
         state.talent = talentPick or NONE
         state.gear = NEW
         state.runes = "use"
@@ -500,9 +475,8 @@ function ns.ShowLoadoutDialog(id, onSaved)
     PaintRunesNow()
     PaintRadios()
     Layout()
-    -- The grey covers the EllesmereUI window only (its click area, not the
-    -- shadow margin of the art around it) and the dialog centres on it. Without
-    -- the window (never expected) the shell's full-screen anchors stay.
+    -- The dimmer covers only the EllesmereUI window. We anchor to its
+    -- click area, because the art around it has a shadow margin.
     local main = EllesmereUI._clickArea or EllesmereUI._mainFrame
     if main and main:IsVisible() then
         d.dimmer:ClearAllPoints()

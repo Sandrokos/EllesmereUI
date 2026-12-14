@@ -1,12 +1,9 @@
 if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_ClientGate.lua)
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_RaidBosses.lua  --  Loadout Manager raid bosses
---  Per-boss raid loadouts (owner 2026-12-03): this season's raids (SEASON_RAIDS
---  below), their bosses from the Encounter Journal, which of
---  them are dead (the instance lock, the saved lockout and kills seen this
---  session) and the picker that offers the loadouts the bosses still alive
---  need. The engine (EUI_AuraBuffReminders_Loadouts.lua) decides when to ask;
---  this file only reads the game and draws. Retail only.
+--  This season's raids, their bosses, which of them are dead, and the
+--  picker for the loadouts the living ones need.
+--  EUI_AuraBuffReminders_Loadouts.lua decides when to ask. Retail only.
 -------------------------------------------------------------------------------
 local _, ns = ...
 local RB = {}
@@ -19,10 +16,9 @@ local RAID_MYTHIC, RAID_FINDER = 16, 17
 -------------------------------------------------------------------------------
 --  Season raids
 -------------------------------------------------------------------------------
--- SEASON UPDATE: this season's raids (the journal's order, client 12.1.7
--- JournalTierXInstance). The Loadout Manager's own list: Talent Reminders keeps
--- its own raid. The Encounter Journal's Current Season raids it does not name
--- join it the first time a raid is asked about; these stand in until then.
+-- SEASON UPDATE: this season's raids in journal order. Any the Encounter
+-- Journal has and this list doesn't join on first use. Talent Reminders
+-- keeps its own raid.
 local SEASON_RAIDS = {
     { name = "The Tidebound Grotto", id = 2987 },
     { name = "The Venomous Abyss", id = 3004 },
@@ -36,19 +32,16 @@ local function Listed(instanceID)
     return false
 end
 
--- The season's raids from the Encounter Journal (owner 2026-12-07): the
--- Current Season tier is the one after the last expansion's (Blizzard_
--- EncounterJournal: a tier past EJ_TIER_DATA is "current season"); its raids
--- the list does not hold yet join it. The journal's selected tier is shared
--- with its window, so it is put back. Returns whether the journal answered.
+-- The Current Season tier sits one past the last expansion's. The journal
+-- window shares the selected tier, so we put it back. Returns whether the
+-- journal answered.
 local function AddJournalRaids()
     if not (EJ_GetNumTiers and EJ_SelectTier and EJ_GetCurrentTier and EJ_GetInstanceByIndex
             and EJ_GetInstanceInfo and LE_EXPANSION_LEVEL_CURRENT) then return false end
     local tier = LE_EXPANSION_LEVEL_CURRENT + 2
     if EJ_GetNumTiers() < tier then return false end
-    -- The world bosses' entry carries the expansion's name (its tier's, both
-    -- localized): the live client shows it with difficulties, so the name
-    -- is what tells it apart (owner 2026-12-07: "remove the Midnight section").
+    -- The world bosses' entry looks like a raid, with difficulties and
+    -- all. Only its name gives it away, because it is the expansion's.
     local worldBosses = EJ_GetTierInfo and EJ_GetTierInfo(tier - 1)
     local saved = EJ_GetCurrentTier()
     EJ_SelectTier(tier)
@@ -66,7 +59,7 @@ local function AddJournalRaids()
     if saved and saved ~= EJ_GetCurrentTier() then EJ_SelectTier(saved) end
     return i > 1
 end
--- On demand only, asked again until the journal has answered.
+-- The journal can be empty early on, so we ask again until it answers.
 local journalJoined
 local function JoinJournalRaids()
     if journalJoined then return end
@@ -74,7 +67,6 @@ local function JoinJournalRaids()
     journalJoined = ok and answered or nil
 end
 
--- { { id = instance ID, name }, ... } in the list's order.
 function RB.SeasonRaids()
     JoinJournalRaids()
     local list = {}
@@ -96,11 +88,9 @@ end
 -------------------------------------------------------------------------------
 --  Bosses, from the Encounter Journal
 -------------------------------------------------------------------------------
-local journalOf = {} -- map instance ID -> journal instance ID
+local journalOf = {} -- map instance ID to journal instance ID
 
--- The journal names no boss until Blizzard_EncounterJournal has loaded
--- (owner 2026-12-07: none showed before the journal was opened once). It is
--- loaded the first time a read needs it, out of combat.
+-- The journal names no boss until Blizzard_EncounterJournal has loaded.
 local journalLoaded
 local function EnsureJournal()
     if journalLoaded or not (C_AddOns and C_AddOns.LoadAddOn and C_AddOns.IsAddOnLoaded) then return end
@@ -109,10 +99,10 @@ local function EnsureJournal()
     journalLoaded = true
     pcall(C_AddOns.LoadAddOn, "Blizzard_EncounterJournal")
 end
-local bossesOf = {}  -- map instance ID -> { { encounterID, name }, ... }
+local bossesOf = {} -- map instance ID to its bosses in journal order
 
--- The journal instance of a map instance, newest tier first. The journal's
--- selected tier is shared with its window, so it is put back.
+-- Newest tier first. The journal window shares the selected tier, so we put
+-- it back.
 local function JournalInstance(instanceID)
     if journalOf[instanceID] then return journalOf[instanceID] end
     if not (EJ_GetNumTiers and EJ_SelectTier and EJ_GetCurrentTier and EJ_GetInstanceByIndex and EJ_GetInstanceInfo) then
@@ -136,9 +126,8 @@ local function JournalInstance(instanceID)
     return found
 end
 
--- A season raid's bosses in journal order, { encounterID, name } with the
--- DungeonEncounterID ENCOUNTER_END reports; empty while the journal cannot
--- answer (kept only once it has).
+-- In journal order. encounterID is the DungeonEncounterID that ENCOUNTER_END
+-- reports. We only keep the list once the journal has answered.
 function RB.Bosses(instanceID)
     if not instanceID then return NO_ENTRIES end
     if bossesOf[instanceID] then return bossesOf[instanceID] end
@@ -156,7 +145,7 @@ function RB.Bosses(instanceID)
         return list
     end
     local list = Read()
-    -- Still nothing: the journal answers for the instance it has selected.
+    -- The journal may only answer for the instance it has selected.
     if #list == 0 and EJ_SelectInstance and not InCombatLockdown() then
         pcall(EJ_SelectInstance, journalID)
         list = Read()
@@ -175,7 +164,7 @@ end
 -------------------------------------------------------------------------------
 --  Kills
 -------------------------------------------------------------------------------
-local sessionKills = {} -- map instance ID -> { [encounterID] = true }
+local sessionKills = {} -- map instance ID to a set of encounter IDs
 
 function RB.NoteKill(instanceID, encounterID)
     if not (instanceID and encounterID) then return end
@@ -187,11 +176,11 @@ function RB.NoteKill(instanceID, encounterID)
     kills[encounterID] = true
 end
 
--- Leaving the instance ends its session's kills (the lock keeps the rest).
+-- The instance lock still knows the real kills.
 function RB.ResetSession() wipe(sessionKills) end
 
--- Marks a lock entry (name, or its place in the list when the names of the
--- lock and the journal differ) on the bosses: into = { [encounterID] = true }.
+-- The lock and the journal can name a boss differently. Then we go by its
+-- place in the list.
 local function MarkByLock(bosses, byName, index, total, name, into)
     local enc = name and byName[name]
     if not enc and total == #bosses and bosses[index] then enc = bosses[index].encounterID end
@@ -199,8 +188,8 @@ local function MarkByLock(bosses, byName, index, total, name, into)
     return enc
 end
 
--- The bosses dead in this run (a set by encounterID) and, in Raid Finder,
--- the bosses of the wing you are in (else nil: every boss is in the run).
+-- Returns the dead bosses and, in Raid Finder, the bosses of your wing. The
+-- second is nil when every boss is in the run.
 function RB.Killed(instanceID, difficultyID)
     local killed, inRun = {}, nil
     for enc in pairs(sessionKills[instanceID] or NO_ENTRIES) do killed[enc] = true end
@@ -209,7 +198,6 @@ function RB.Killed(instanceID, difficultyID)
     local byName = {}
     for _, b in ipairs(bosses) do byName[b.name] = b.encounterID end
 
-    -- Inside: the instance lock lists this run's bosses.
     if select(8, GetInstanceInfo()) == instanceID and GetInstanceLockTimeRemaining and GetInstanceLockTimeRemainingEncounter then
         local _, _, total = GetInstanceLockTimeRemaining()
         if total and total > 0 then
@@ -219,16 +207,18 @@ function RB.Killed(instanceID, difficultyID)
                 local enc = MarkByLock(bosses, byName, i, total, name, isKilled and killed or {})
                 if enc and wing then wing[enc] = true end
             end
-            -- A wing none of whose names matched hides nothing.
+            -- If no name matched, the wing would hide every
+            -- boss, so we ignore it.
             if wing and next(wing) then inRun = wing end
         end
     end
 
-    -- Mythic: the saved lockout, also before the lock reads.
+    -- The saved lockout answers before the instance lock does.
     if difficultyID == RAID_MYTHIC and GetNumSavedInstances and GetSavedInstanceInfo and GetSavedInstanceEncounterInfo then
         for index = 1, GetNumSavedInstances() do
             local _, _, reset, savedDiff, locked, _, _, _, _, _, numEncounters, _, _, savedID = GetSavedInstanceInfo(index)
-            -- An expired lockout (still listed, to extend) is last week's kills.
+            -- An expired lockout stays listed so it can be
+            -- extended. Its kills are last week's.
             if savedID == instanceID and savedDiff == difficultyID and locked and (reset or 0) > 0 then
                 for j = 1, numEncounters or 0 do
                     local name, _, isKilled = GetSavedInstanceEncounterInfo(index, j)
@@ -254,8 +244,8 @@ local function Font(parent, size, r, g, b, a)
     return fs
 end
 
--- Hides the picker; why = "user" (Not now, Escape), "combat" or nil (closed
--- by the engine: no callback).
+-- why is "user" for Not now and Escape, "combat", or nil when the engine
+-- closes it. Nil runs no callback.
 local function Close(why)
     if not picker or not picker:IsShown() then return end
     local opts = pickerOpts
@@ -321,10 +311,11 @@ local function EnsurePicker()
     picker._later._lbl:SetText(EllesmereUI.L("Not now"))
     picker._later:SetScript("OnClick", function() Close("user") end)
 
-    -- Escape closes it as Not now (Close empties pickerOpts first, so only a
-    -- hide from outside dismisses here); combat closes it without holding.
+    -- Close empties pickerOpts first, so only a hide from outside, such
+    -- as Escape, counts as Not now here.
     picker:SetScript("OnHide", function(self)
-        -- Hiding UIParent (Alt+Z, a cinematic) hides it too but closes nothing.
+        -- Alt+Z and cinematics hide UIParent and the picker with it,
+        -- but that closes nothing.
         if self:IsShown() then return end
         local opts = pickerOpts
         pickerOpts = nil
@@ -336,9 +327,8 @@ local function EnsurePicker()
     return picker
 end
 
--- opts = { title, subtitle, choices = { { label, detail, current }, ... },
--- onPick(index), onDismiss(why) } (why: "user" or "combat"). A newer call
--- replaces an open picker without a callback.
+-- Each choice has label, detail and current. A newer call replaces an open
+-- picker without a callback. Returns false in combat.
 function RB.ShowPicker(opts)
     Close(nil)
     if InCombatLockdown() then return false end
@@ -367,6 +357,5 @@ function RB.ShowPicker(opts)
     return true
 end
 
--- Closes an open picker without a callback.
 function RB.ClosePicker() Close(nil) end
 
