@@ -143,16 +143,21 @@ local function PlaceRow(parent, y, act, label, opts)
         if id then return "lo:" .. id end
         return defKey and DEFAULT or NONE
     end
+    -- A pick clears the specs' own picks here, and the dropdown's undo would
+    -- only bring back the one it shows. A step of our own brings back all.
+    local function SetPick(id)
+        LM._UndoStep("Loadout", true, function() SL.SetPlace(act, id) end)
+    end
     -- Every write through SL builds the page again.
     local dd, ddLbl = EllesmereUI.BuildDropdownControl(row, PICK_W, row:GetFrameLevel() + 2, values, order,
         Cur, function(v)
             if v == DEFAULT or v == NONE then
-                SL.SetPlace(act, nil)
+                SetPick(nil)
             else
                 local id = tonumber(tostring(v):match("^lo:(%d+)$"))
                 -- Picking the same one again must not clear
                 -- the other specs' picks.
-                if id and id ~= SL.PlaceFor(act) then SL.SetPlace(act, id) end
+                if id and id ~= SL.PlaceFor(act) then SetPick(id) end
             end
         end)
     PP.Size(dd, PICK_W, 28)

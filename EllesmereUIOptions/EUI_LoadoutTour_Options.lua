@@ -241,6 +241,7 @@ function Tour.Go(i)
     T.token = T.token + 1
     ns.LoadoutSections.Open(T.steps[i].section)
     local token = T.token
+    -- The rebuilt page has no positions to point at until next frame.
     C_Timer.After(0, function() ShowStep(token) end)
 end
 
@@ -310,6 +311,7 @@ function Tour.MaybeStart()
     Tour.Start(false)
 end
 
+-- The panel has no positions to point at until the frame after it opens.
 EllesmereUI:RegisterOnShow(function()
     if EllesmereUI:GetActiveModule() == MODULE then C_Timer.After(0, Tour.MaybeStart) end
 end)

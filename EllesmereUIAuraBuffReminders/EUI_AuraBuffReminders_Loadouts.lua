@@ -1887,6 +1887,8 @@ end
 QueueLoadoutSettle = function()
     if settleQueued or not Runes.FollowLive() then return end
     settleQueued = true
+    -- One change fires several events in a frame. We look once, after
+    -- the last of them.
     C_Timer.After(0, SettleLoadout)
 end
 
