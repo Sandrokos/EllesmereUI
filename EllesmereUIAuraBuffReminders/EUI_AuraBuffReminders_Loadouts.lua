@@ -2060,6 +2060,12 @@ local function RaidBossCheck(ctx)
     local killed, inRun = RB.Killed(instanceID, ctx.difficultyID)
     local choices = Switch.BossChoices(instanceID, Rules.AliveBosses(RB.Bosses(instanceID), killed, inRun))
     local path = Rules.BossPath(choices)
+    if Switch.tracing then
+        local dead = 0
+        for _ in pairs(killed) do dead = dead + 1 end
+        Switch.Trace(true, ("raid bosses: %d listed, %d dead, %d loadouts needed -> %s%s"):format(#RB.Bosses(instanceID),
+            dead, #choices, path, raidDismissed and " (Not now holds)" or ""))
+    end
     if path == "none" then
         -- The journal not read yet: the raid's own loadout, as without bosses.
         return #RB.Bosses(instanceID) > 0
@@ -2299,7 +2305,12 @@ local function RunAutoCheck()
     autoCheckQueued = false
     local opts = autoCheckOpts or NO_ENTRIES
     if autoCheckQueuedSerial ~= autoCheckSerial or not AutomationLive() then return end
-    if autoCheckKey ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
+    if autoCheckKey ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then
+        -- The place's data changed since (a raid's difficulty can come in after
+        -- you zone in): a new place gets its own check.
+        Switch.CheckEntry()
+        return
+    end
     CheckAndSwap(opts.gearOnly, opts.confirmed)
 end
 
@@ -2314,7 +2325,7 @@ QueueAutoCheck = function(opts)
     end
 end
 
-local function HandlePossibleInstanceEntry()
+function Switch.CheckEntry()
     local place = BuildPlaceKey(GetCurrentInstanceContext())
     if Switch.tracing then
         Switch.Trace(true, ("entry: place %s (was %s), automation %s"):format(tostring(place),
@@ -2473,7 +2484,7 @@ EVENT_HANDLERS.PLAYER_ENTERING_WORLD = function(_, initialLogin, reloading)
         CancelRequests()
         NoteCurrentPlace()
     else
-        HandlePossibleInstanceEntry()
+        Switch.CheckEntry()
         ResumeRequests()
     end
     -- The old data still waits to become saved loadouts: past the login's own
@@ -2483,15 +2494,15 @@ EVENT_HANDLERS.PLAYER_ENTERING_WORLD = function(_, initialLogin, reloading)
 end
 
 EVENT_HANDLERS.ZONE_CHANGED_NEW_AREA = function()
-    HandlePossibleInstanceEntry()
+    Switch.CheckEntry()
     ResumeRequests("availability")
     RequestRefresh()
 end
 
--- A delve's data can arrive after the zone events (retail): look again.
-EVENT_HANDLERS.WALK_IN_DATA_UPDATE = function()
-    HandlePossibleInstanceEntry()
-end
+-- A delve's data (retail) and an instance's difficulty can arrive after the
+-- zone events: look again.
+EVENT_HANDLERS.WALK_IN_DATA_UPDATE = function() Switch.CheckEntry() end
+EVENT_HANDLERS.PLAYER_DIFFICULTY_CHANGED = EVENT_HANDLERS.WALK_IN_DATA_UPDATE
 
 EVENT_HANDLERS.CHALLENGE_MODE_START = function()
     CancelRequests()
@@ -2877,6 +2888,7 @@ UpdateRequestEvents = function()
     local landing, migrating = Switch.landing, Switch.migrating
     SetEventState("PLAYER_ENTERING_WORLD", context or migrating)
     SetEventState("ZONE_CHANGED_NEW_AREA", context)
+    SetEventState("PLAYER_DIFFICULTY_CHANGED", context)
     SetEventState("CHALLENGE_MODE_START", context)
     SetEventState("WALK_IN_DATA_UPDATE", not IS_FOREVER and context)
     -- Raid boss kills: live automation in a season raid (retail).
