@@ -3043,6 +3043,14 @@ SlashCmdList.EUILOADOUTMANAGER = function(msg)
     C_Timer.After(0, OpenSettingsPage)
 end
 
+-- /euiresethint (EllesmereUI.lua) also brings back the setup checklist and the
+-- first-time tour.
+hooksecurefunc(SlashCmdList, "EUIRESETHINT", function()
+    if not EllesmereUIDB then return end
+    EllesmereUIDB.loadoutChecklistHidden = nil
+    EllesmereUIDB.loadoutTourSeen = nil
+end)
+
 -- -----------------------------------------------------------------------------
 -- ns.Loadouts: everything the tab drives
 -- -----------------------------------------------------------------------------
