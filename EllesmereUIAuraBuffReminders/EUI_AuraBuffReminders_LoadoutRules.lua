@@ -270,6 +270,16 @@ end
 
 -- An unknown preview target answers "preview help". Anything else unknown
 -- opens the tab.
+-- The places /elm preview shows, in the order preview all steps through them.
+local RETAIL_PREVIEWS = { "dungeon", "raid", "delve", "arena", "battleground", "timewalking", "world", "spec" }
+local FOREVER_PREVIEWS = { "dungeon", "raid", "pvp", "world", "riding" }
+local PREVIEW_ALIASES = { bg = "battleground", tw = "timewalking" }
+local PREVIEW_NAMES = { all = true, swap = true }
+for _, list in ipairs({ RETAIL_PREVIEWS, FOREVER_PREVIEWS }) do
+    for _, kind in ipairs(list) do PREVIEW_NAMES[kind] = true end
+end
+function R.PreviewKinds(forever) return forever and FOREVER_PREVIEWS or RETAIL_PREVIEWS end
+
 function R.SlashCommand(msg)
     local words = {}
     for w in tostring(msg or ""):lower():gmatch("%S+") do words[#words + 1] = w end
@@ -277,7 +287,8 @@ function R.SlashCommand(msg)
     if first == "trace" and words[2] == "copy" then return "trace copy" end
     if first == "trace" or first == "save" or first == "tour" then return first end
     if first == "preview" then
-        if words[2] == "raid" or words[2] == "swap" then return "preview " .. words[2] end
+        local kind = PREVIEW_ALIASES[words[2]] or words[2]
+        if PREVIEW_NAMES[kind] then return "preview " .. kind end
         return "preview help"
     end
     return "open"

@@ -1709,6 +1709,9 @@ local QueueAutoCheck -- forward, defined below
 -- asked. Not now or Escape skips the swap until the next one. A newer
 -- prompt, new intent or leaving Ask Before Swap closes an open one without
 -- an answer. With a saved loadout (lo) the row names only that and its spec.
+--
+-- A preview swaps nothing and isn't asked again after combat. Its tag goes
+-- after the title, and done gets "pick" or how the window closed.
 local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, runes, lo, preview)
     CloseSwapPrompt()
     local label, lines = nil, {}
@@ -1737,17 +1740,23 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, run
     end
     local handle
     handle = ns.LoadoutPrompt.Show({
-        title = EllesmereUI.L("Swap Loadout"),
+        title = EllesmereUI.L("Swap Loadout") .. (preview and preview.tag or ""),
         subtitle = where,
         choices = { { label = label, detail = table.concat(lines, "\n") } },
         onPick = function()
             if swapPrompt ~= handle then return end
             swapPrompt = nil
             onYes()
+            if preview and preview.done then preview.done("pick") end
         end,
         onDismiss = function(why)
             if swapPrompt ~= handle then return end
             swapPrompt = nil
+            if preview then
+                if why ~= "combat" then Print(EllesmereUI.L("Preview: Not now.")) end
+                if preview.done then preview.done(why) end
+                return
+            end
             if why == "combat" then return AfterCombat() end
             Announce(EllesmereUI.Lf("Swap skipped for %s.", where))
         end,
@@ -2082,7 +2091,7 @@ local function RaidBossCheck(ctx)
         end,
         onDismiss = function(why)
             if why == "combat" then AfterCombat() return end
-            if why ~= "user" then return end
+            if why ~= "user" and why ~= "escape" then return end
             raidDismissed = true
             Announce(EllesmereUI.Lf("Swap skipped for %s.", where))
         end,
@@ -2921,9 +2930,10 @@ local function OpenSettingsPage()
     end)
 end
 SLASH_EUILOADOUTMANAGER1 = "/elm"
--- Shows the real prompts with what applies here, or with sample rows.
--- Nothing swaps.
-function Switch.PreviewRaid()
+-- /elm preview shows the real windows with sample text, or what applies
+-- here. Nothing swaps. step has the tag that follows the title and done,
+-- which hears "pick" or how the window closed.
+function Switch.PreviewRaid(step)
     local ctx = GetCurrentInstanceContext()
     local instanceID = ctx.inInstance and RB.IsSeasonRaid(ctx.instanceID) and ctx.instanceID or nil
     if not instanceID then
@@ -2941,15 +2951,73 @@ function Switch.PreviewRaid()
         }
     end
     local shown = ns.LoadoutPrompt.Show({
-        title = EllesmereUI.L("Raid Loadout") .. " (" .. EllesmereUI.L("preview") .. ")",
+        title = EllesmereUI.L("Raid Loadout") .. step.tag,
         subtitle = instanceID and InstanceName(instanceID) or EllesmereUI.L("Raid"),
         choices = list,
-        onPick = function(i) Print(EllesmereUI.Lf("Preview: would load %s.", Hi(list[i].label))) end,
+        onPick = function(i)
+            Print(EllesmereUI.Lf("Preview: would load %s.", Hi(list[i].label)))
+            if step.done then step.done("pick") end
+        end,
         onDismiss = function(why)
-            if why == "user" then Print(EllesmereUI.L("Preview: Not now.")) end
+            if why ~= "combat" then Print(EllesmereUI.L("Preview: Not now.")) end
+            if step.done then step.done(why) end
         end,
     })
     if not shown then Print(EllesmereUI.L("Cannot preview in combat.")) end
+end
+
+-- A sample place of each kind, by the game's name where we have one.
+function Switch.PreviewWhere(kind)
+    local first
+    if (kind == "dungeon" or kind == "spec") and not IS_FOREVER then first = API.SeasonDungeons()[1] end
+    if kind == "arena" then first = API.PvpMaps("arena")[1] end
+    if kind == "battleground" then first = API.PvpMaps("pvp")[1] end
+    if first then return first.name end
+    if kind == "arena" then return EllesmereUI.L("Arenas") end
+    local labels = { battleground = "pvp", timewalking = "tw", spec = "dungeon" }
+    return ActivityLabel(labels[kind] or kind)
+end
+
+-- The swap prompt as one kind of place shows it, with your first saved
+-- loadout or a sample. Riding is gear only, and spec offers another spec.
+function Switch.PreviewPlace(kind, step)
+    if InCombatLockdown() then return Print(EllesmereUI.L("Cannot preview in combat.")) end
+    if kind == "raid" and not IS_FOREVER then return Switch.PreviewRaid(step) end
+    local lo = Switch.Shape((API.Saved.List() or NO_ENTRIES)[1])
+    local gear, talent = lo and lo.gear, lo and lo.talent
+    if kind == "riding" then lo, talent = nil, nil end
+    if not gear and not talent then
+        gear = EllesmereUI.L("Sample gear")
+        talent = kind ~= "riding" and { name = EllesmereUI.L("Sample talents") } or nil
+        lo = nil
+    end
+    local specName
+    if kind == "spec" then
+        for _, s in ipairs(GetSpecList()) do
+            if s.id ~= GetCurrentSpecID() then specName = s.name break end
+        end
+        specName = specName or EllesmereUI.L("Another spec")
+    end
+    ShowSwapPrompt(Switch.PreviewWhere(kind), gear, talent, function()
+        Print(EllesmereUI.L("Preview: would swap now."))
+    end, specName, nil, lo, step)
+end
+
+-- Steps through every kind of place. Picking the row or Not now goes on to
+-- the next, and Escape or combat stops.
+function Switch.PreviewAll()
+    if InCombatLockdown() then return Print(EllesmereUI.L("Cannot preview in combat.")) end
+    local kinds = Rules.PreviewKinds(IS_FOREVER)
+    local function Show(i)
+        if i > #kinds then return Print(EllesmereUI.L("Preview: that was the last one.")) end
+        Switch.PreviewPlace(kinds[i], {
+            tag = " (" .. EllesmereUI.Lf("preview %d/%d", i, #kinds) .. ")",
+            done = function(why)
+                if why == "pick" or why == "user" then Show(i + 1) end
+            end,
+        })
+    end
+    Show(1)
 end
 
 function Switch.PreviewSwap()
@@ -2965,9 +3033,9 @@ function Switch.PreviewSwap()
     if not gear and not talent then
         gear, talent = EllesmereUI.L("Sample gear"), { name = EllesmereUI.L("Sample talents") }
     end
-    ShowSwapPrompt(where .. " (" .. EllesmereUI.L("preview") .. ")", gear, talent, function()
+    ShowSwapPrompt(where, gear, talent, function()
         Print(EllesmereUI.L("Preview: would swap now."))
-    end, specName, nil, lo, true)
+    end, specName, nil, lo, { tag = " (" .. EllesmereUI.L("preview") .. ")" })
 end
 
 SlashCmdList.EUILOADOUTMANAGER = function(msg)
@@ -2982,10 +3050,15 @@ SlashCmdList.EUILOADOUTMANAGER = function(msg)
         API.PromptSaveLoadout()
         return
     end
-    if not IS_FOREVER and command == "preview raid" then return Switch.PreviewRaid() end
+    if command == "preview all" then return Switch.PreviewAll() end
     if not IS_FOREVER and command == "preview swap" then return Switch.PreviewSwap() end
-    if not IS_FOREVER and command == "preview help" then
-        return Print(EllesmereUI.L("Previews: /elm preview raid, /elm preview swap"))
+    local kind = command:match("^preview (%a+)$")
+    if kind then
+        for _, k in ipairs(Rules.PreviewKinds(IS_FOREVER)) do
+            if k == kind then return Switch.PreviewPlace(kind, { tag = " (" .. EllesmereUI.L("preview") .. ")" }) end
+        end
+        return Print(EllesmereUI.Lf("Previews: /elm preview all, or one of %s.",
+            table.concat(Rules.PreviewKinds(IS_FOREVER), ", ")))
     end
     -- ns.LoadoutTour only exists once the options addon has loaded.
     if command == "tour" then

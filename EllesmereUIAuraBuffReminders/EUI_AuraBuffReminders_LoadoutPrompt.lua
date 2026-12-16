@@ -21,7 +21,7 @@ local function Font(parent, size, r, g, b, a)
     return fs
 end
 
--- why is "user" for Not now and Escape, "combat", or nil when the engine
+-- why is "user" for Not now, "escape", "combat", or nil when the engine
 -- closes it. Nil runs no callback.
 local function Close(why)
     if not picker or not picker:IsShown() then return end
@@ -89,14 +89,14 @@ local function EnsurePicker()
     picker._later:SetScript("OnClick", function() Close("user") end)
 
     -- Close empties pickerOpts first, so only a hide from outside, such
-    -- as Escape, counts as Not now here.
+    -- as Escape, counts here.
     picker:SetScript("OnHide", function(self)
         -- Alt+Z and cinematics hide UIParent and the picker with it,
         -- but that closes nothing.
         if self:IsShown() then return end
         local opts = pickerOpts
         pickerOpts = nil
-        if opts and opts.onDismiss then opts.onDismiss("user") end
+        if opts and opts.onDismiss then opts.onDismiss("escape") end
     end)
     EllesmereUI.RegisterEscapeClose(picker)
     picker:RegisterEvent("PLAYER_REGEN_DISABLED")
