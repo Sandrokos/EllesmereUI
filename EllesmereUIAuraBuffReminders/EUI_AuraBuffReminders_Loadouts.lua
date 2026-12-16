@@ -1704,31 +1704,29 @@ end
 
 local QueueAutoCheck -- forward, defined below
 
--- Asks before a swap, in the raid picker's window with this one loadout as
--- its row. The row runs onYes, which checks you are still where you were
--- asked. Not now or Escape skips the swap until the next one. A newer
--- prompt, new intent or leaving Ask Before Swap closes an open one without
--- an answer. With a saved loadout (lo) the row names only that and its spec.
+-- Asks before a swap: a line each for the spec, the loadout, its gear set
+-- and runes, then Not now and Swap. Swap runs onYes, which checks you are
+-- still where you were asked. Not now or Escape skips the swap until the
+-- next one. A newer prompt, new intent or leaving Ask Before Swap closes an
+-- open one without an answer. specName is the spec a loadout of another
+-- spec changes to.
 --
 -- A preview swaps nothing and isn't asked again after combat. Its tag goes
 -- after the title, and done gets "pick" or how the window closed.
 local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, runes, lo, preview)
     CloseSwapPrompt()
-    local label, lines = nil, {}
-    if lo then
-        local spec = lo.talent and tonumber(lo.talent.specID) or GetCurrentSpecID()
-        label = lo.name or "?"
-        local name = specName or (spec and SpecName(spec))
-        if name then lines[1] = EllesmereUI.Lf("Spec: %s", Hi(name)) end
-    else
-        if specName then lines[#lines + 1] = EllesmereUI.Lf("Spec: %s", Hi(specName)) end
-        if setName then lines[#lines + 1] = EllesmereUI.Lf("Gear: %s", Hi(setName)) end
-        if talentStored then
-            lines[#lines + 1] = EllesmereUI.Lf("Talents: %s", Hi(TalentDisplayName(talentStored) or "?"))
-        end
-        if runes then lines[#lines + 1] = EllesmereUI.Lf("Runes: %s", Hi(EllesmereUI.L("Omnium Folio"))) end
-        label = (talentStored and TalentDisplayName(talentStored)) or setName or "?"
+    local facts = {}
+    local loSpec = lo and lo.talent and tonumber(lo.talent.specID)
+    if specName then
+        facts[1] = { label = EllesmereUI.L("Spec"), value = EllesmereUI.Lf("%s to %s", SpecName(GetCurrentSpecID()) or "?", specName) }
+    elseif loSpec then
+        facts[1] = { label = EllesmereUI.L("Spec"), value = SpecName(loSpec) }
     end
+    local name = lo and lo.name or (talentStored and TalentDisplayName(talentStored))
+    if name then facts[#facts + 1] = { label = EllesmereUI.L("Loadout"), value = name } end
+    local gear = lo and lo.gear or setName
+    if gear then facts[#facts + 1] = { label = EllesmereUI.L("Gear Set"), value = gear } end
+    if runes then facts[#facts + 1] = { label = EllesmereUI.L("Runes"), value = EllesmereUI.L("Omnium Folio") } end
     -- Combat closes the window or keeps it from opening, so we ask again
     -- afterwards if you are still here.
     local key = BuildAutoInstanceKey(GetCurrentInstanceContext())
@@ -1742,7 +1740,8 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, run
     handle = ns.LoadoutPrompt.Show({
         title = EllesmereUI.L("Swap Loadout") .. (preview and preview.tag or ""),
         subtitle = where,
-        choices = { { label = label, detail = table.concat(lines, "\n") } },
+        facts = facts,
+        confirmText = specName and EllesmereUI.L("Change Spec") or EllesmereUI.L("Swap"),
         onPick = function()
             if swapPrompt ~= handle then return end
             swapPrompt = nil

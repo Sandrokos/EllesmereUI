@@ -1,9 +1,10 @@
 if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_ClientGate.lua)
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_LoadoutPrompt.lua  --  Loadout Manager prompt
---  The window that asks before a swap, on entry anywhere: one row per
---  loadout to choose from, and Not now. A raid whose bosses need different
---  loadouts lists each, every other place lists its one. Both clients.
+--  The window that asks before a swap, on entry anywhere. A raid whose
+--  bosses need different loadouts lists each as a row to click. Every other
+--  place has one loadout, shown as a line per part (spec, loadout, gear set)
+--  above Not now and a Swap button. Both clients.
 --  EUI_AuraBuffReminders_Loadouts.lua decides when to ask.
 -------------------------------------------------------------------------------
 local _, ns = ...
@@ -11,7 +12,8 @@ local P = {}
 ns.LoadoutPrompt = P
 
 local PICKER_W, PAD, GAP = 360, 16, 8
-local picker, pickerOpts, pickerRows = nil, nil, {}
+local FACT_W = 90 -- the labels' column
+local picker, pickerOpts, pickerRows, factRows = nil, nil, {}, {}
 
 local function Font(parent, size, r, g, b, a)
     local fs = parent:CreateFontString(nil, "OVERLAY")
@@ -63,6 +65,25 @@ local function Row(i)
     return row
 end
 
+local function Fact(i)
+    local fact = factRows[i]
+    if fact then return fact end
+    fact = { label = Font(picker, 11, 0.66, 0.66, 0.68), value = Font(picker, 13, 1, 1, 1) }
+    fact.label:SetJustifyH("LEFT")
+    fact.label:SetWidth(FACT_W - 8)
+    fact.value:SetJustifyH("LEFT")
+    fact.value:SetWidth(PICKER_W - PAD * 2 - FACT_W)
+    factRows[i] = fact
+    return fact
+end
+
+local function Rule()
+    local t = picker:CreateTexture(nil, "ARTWORK")
+    t:SetColorTexture(1, 1, 1, 0.12)
+    t:SetHeight(1)
+    return t
+end
+
 local function EnsurePicker()
     if picker then return picker end
     picker = CreateFrame("Frame", "EUILoadoutPrompt", UIParent)
@@ -87,6 +108,15 @@ local function EnsurePicker()
         1, 1, 1, 0.7,  1, 1, 1, 0.9,  1, 1, 1, 0.5,  1, 1, 1, 0.6)
     picker._later._lbl:SetText(EllesmereUI.L("Not now"))
     picker._later:SetScript("OnClick", function() Close("user") end)
+    local eg = EllesmereUI.ELLESMERE_GREEN
+    picker._go = EllesmereUI.MakePopupButton(picker, "BOTTOMRIGHT", picker, "BOTTOMRIGHT", -PAD, 13,
+        eg.r, eg.g, eg.b, 0.9,  eg.r, eg.g, eg.b, 1,  eg.r, eg.g, eg.b, 0.9,  eg.r, eg.g, eg.b, 1)
+    picker._go:SetScript("OnClick", function()
+        local opts = pickerOpts
+        Close(nil)
+        if opts and opts.onPick then opts.onPick(1) end
+    end)
+    picker._rules = { Rule(), Rule() }
 
     -- Close empties pickerOpts first, so only a hide from outside, such
     -- as Escape, counts here.
@@ -104,14 +134,55 @@ local function EnsurePicker()
     return picker
 end
 
--- Each choice has label, detail and current. A newer call replaces an open
--- one without a callback. Returns the handle Close takes, or false in combat.
-function P.Show(opts)
-    Close(nil)
-    if InCombatLockdown() then return false end
-    local f = EnsurePicker()
-    f._title:SetText(opts.title or "")
-    f._sub:SetText(opts.subtitle or "")
+-- One loadout: the title with the place beside it, a line per fact
+-- ({ label, value }), Not now and the button that swaps. Returns the window's height.
+local function LayoutFacts(f, opts)
+    f._title:ClearAllPoints()
+    f._title:SetPoint("TOPLEFT", PAD, -PAD)
+    f._title:SetJustifyH("LEFT")
+    f._sub:ClearAllPoints()
+    f._sub:SetPoint("BOTTOMRIGHT", f._title, "BOTTOMLEFT", PICKER_W - PAD * 2, 0)
+    f._sub:SetWidth(PICKER_W - PAD * 2 - f._title:GetStringWidth() - 12)
+    f._sub:SetJustifyH("RIGHT")
+    local y = PAD + f._title:GetStringHeight() + 10
+    f._rules[1]:SetPoint("TOPLEFT", PAD, -y)
+    f._rules[1]:SetPoint("TOPRIGHT", -PAD, -y)
+    y = y + 10
+    for i, fact in ipairs(opts.facts) do
+        local row = Fact(i)
+        row.label:SetText(fact.label)
+        row.value:SetText(fact.value or "")
+        row.label:SetPoint("TOPLEFT", PAD, -(y + 2))
+        row.value:SetPoint("TOPLEFT", PAD + FACT_W, -y)
+        row.label:Show()
+        row.value:Show()
+        y = y + math.max(row.value:GetStringHeight(), 14) + 8
+    end
+    for i = #opts.facts + 1, #factRows do
+        factRows[i].label:Hide()
+        factRows[i].value:Hide()
+    end
+    f._rules[2]:SetPoint("TOPLEFT", PAD, -y)
+    f._rules[2]:SetPoint("TOPRIGHT", -PAD, -y)
+    f._go._lbl:SetText(opts.confirmText or "")
+    f._later:ClearAllPoints()
+    f._later:SetPoint("RIGHT", f._go, "LEFT", -8, 0)
+    return y + 14 + 27 + 13
+end
+
+-- Each choice has label, detail and current. Returns the window's height.
+local function LayoutChoices(f, opts)
+    f._title:ClearAllPoints()
+    f._title:SetPoint("TOP", 0, -PAD)
+    f._title:SetJustifyH("CENTER")
+    f._sub:ClearAllPoints()
+    f._sub:SetPoint("TOP", f._title, "BOTTOM", 0, -6)
+    f._sub:SetWidth(PICKER_W - PAD * 2)
+    f._sub:SetJustifyH("CENTER")
+    for i = 1, #factRows do
+        factRows[i].label:Hide()
+        factRows[i].value:Hide()
+    end
     local y = PAD + f._title:GetStringHeight() + 6 + f._sub:GetStringHeight() + 14
     for i, c in ipairs(opts.choices) do
         local row = Row(i)
@@ -128,7 +199,31 @@ function P.Show(opts)
         y = y + h + GAP
     end
     for i = #opts.choices + 1, #pickerRows do pickerRows[i]:Hide() end
-    f:SetHeight(y + 6 + 27 + 13)
+    f._later:ClearAllPoints()
+    f._later:SetPoint("BOTTOM", f, "BOTTOM", 0, 13)
+    return y + 6 + 27 + 13
+end
+
+-- opts has title, subtitle, onPick(i), onDismiss(why), and either facts and
+-- confirmText (one loadout) or choices (a row each). A newer call replaces
+-- an open one without a callback. Returns the handle Close takes, or false
+-- in combat.
+function P.Show(opts)
+    Close(nil)
+    if InCombatLockdown() then return false end
+    local f = EnsurePicker()
+    f._title:SetText(opts.title or "")
+    f._sub:SetText(opts.subtitle or "")
+    local lines = opts.facts ~= nil
+    f._go:SetShown(lines)
+    f._rules[1]:SetShown(lines)
+    f._rules[2]:SetShown(lines)
+    if lines then
+        for i = 1, #pickerRows do pickerRows[i]:Hide() end
+        f:SetHeight(LayoutFacts(f, opts))
+    else
+        f:SetHeight(LayoutChoices(f, opts))
+    end
     pickerOpts = opts
     f:Show()
     return opts
