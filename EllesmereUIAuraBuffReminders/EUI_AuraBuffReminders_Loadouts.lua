@@ -122,13 +122,13 @@ local OnLoadoutActive, NoteActiveLoadout, QueueLoadoutSettle
 -- a spec change or an edit.
 local RB = ns.RaidBosses
 local raidPick, raidDismissed
--- The open Ask Before Swap prompt's handle (ShowConfirmPopup), if any.
+-- The open swap prompt's handle (ns.LoadoutPrompt), if any.
 local swapPrompt
 local function CloseSwapPrompt()
     if not swapPrompt then return end
     local handle = swapPrompt
     swapPrompt = nil
-    EllesmereUI:CloseConfirmPopup(handle)
+    ns.LoadoutPrompt.Close(handle)
 end
 -- True while the tab is on screen (API.SetPageShown).
 local pageShown = false
@@ -649,7 +649,7 @@ end
 CancelRequests = function()
     autoCheckSerial = autoCheckSerial + 1
     CloseSwapPrompt()
-    if not IS_FOREVER then RB.ClosePicker() end
+    ns.LoadoutPrompt.Close()
     for _, kind in ipairs(REQUEST_KINDS) do
         local request = requests[kind]
         if request then FinishRequest(request) end
@@ -1702,19 +1702,21 @@ local function TalentNeedsSwap(stored)
     return not (target and active and target == active)
 end
 
--- Ask Before Swap: a Yes / No prompt naming what would change. Yes runs
--- onYes, which checks you are still where you were asked. No or Escape skips
--- the swap until the next one. A newer prompt, new intent or leaving Ask
--- Before Swap closes an open one without an answer. With a saved loadout
--- (lo) the prompt names only that and its spec.
-local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, runes, lo)
+local QueueAutoCheck -- forward, defined below
+
+-- Asks before a swap, in the raid picker's window with this one loadout as
+-- its row. The row runs onYes, which checks you are still where you were
+-- asked. Not now or Escape skips the swap until the next one. A newer
+-- prompt, new intent or leaving Ask Before Swap closes an open one without
+-- an answer. With a saved loadout (lo) the row names only that and its spec.
+local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, runes, lo, preview)
     CloseSwapPrompt()
-    local lines = {}
+    local label, lines = nil, {}
     if lo then
         local spec = lo.talent and tonumber(lo.talent.specID) or GetCurrentSpecID()
-        lines[1] = EllesmereUI.Lf("Loadout: %s", Hi(lo.name or "?"))
+        label = lo.name or "?"
         local name = specName or (spec and SpecName(spec))
-        if name then lines[2] = EllesmereUI.Lf("Spec: %s", Hi(name)) end
+        if name then lines[1] = EllesmereUI.Lf("Spec: %s", Hi(name)) end
     else
         if specName then lines[#lines + 1] = EllesmereUI.Lf("Spec: %s", Hi(specName)) end
         if setName then lines[#lines + 1] = EllesmereUI.Lf("Gear: %s", Hi(setName)) end
@@ -1722,26 +1724,35 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, run
             lines[#lines + 1] = EllesmereUI.Lf("Talents: %s", Hi(TalentDisplayName(talentStored) or "?"))
         end
         if runes then lines[#lines + 1] = EllesmereUI.Lf("Runes: %s", Hi(EllesmereUI.L("Omnium Folio"))) end
+        label = (talentStored and TalentDisplayName(talentStored)) or setName or "?"
+    end
+    -- Combat closes the window or keeps it from opening, so we ask again
+    -- afterwards if you are still here.
+    local key = BuildAutoInstanceKey(GetCurrentInstanceContext())
+    local function AfterCombat()
+        if preview then return end
+        CombatQueue.Defer("swapPrompt", function()
+            if AutomationLive() and key == BuildAutoInstanceKey(GetCurrentInstanceContext()) then QueueAutoCheck() end
+        end)
     end
     local handle
-    handle = EllesmereUI:ShowConfirmPopup({
-        title       = "Loadout Manager",
-        message     = EllesmereUI.Lf("Swap your loadout for %s?", where) .. "\n\n" .. table.concat(lines, "\n"),
-        confirmText = "Yes",
-        cancelText  = "No",
-        -- A stray click or a camera drag must not answer the prompt.
-        noClickAway = true,
-        onConfirm   = function()
+    handle = ns.LoadoutPrompt.Show({
+        title = EllesmereUI.L("Swap Loadout"),
+        subtitle = where,
+        choices = { { label = label, detail = table.concat(lines, "\n") } },
+        onPick = function()
             if swapPrompt ~= handle then return end
             swapPrompt = nil
             onYes()
         end,
-        onCancel    = function()
+        onDismiss = function(why)
             if swapPrompt ~= handle then return end
             swapPrompt = nil
+            if why == "combat" then return AfterCombat() end
             Announce(EllesmereUI.Lf("Swap skipped for %s.", where))
         end,
     })
+    if not handle then return AfterCombat() end
     swapPrompt = handle
 end
 
@@ -1975,7 +1986,6 @@ end
 -- switch you made yourself is never undone). confirmed: Ask Before Swap's Yes
 -- (or the Yes that started this spec group switch).
 local CheckAndSwap
-local QueueAutoCheck -- forward, defined below
 
 -- The picks of every spec count.
 local function HasBossLoadouts(instanceID)
@@ -2048,7 +2058,7 @@ local function RaidBossCheck(ctx)
             if AutomationLive() and key == BuildAutoInstanceKey(GetCurrentInstanceContext()) then QueueAutoCheck() end
         end)
     end
-    local shown = RB.ShowPicker({
+    local shown = ns.LoadoutPrompt.Show({
         title = EllesmereUI.L("Raid Loadout"),
         subtitle = where,
         choices = Switch.PickerRows(choices),
@@ -2930,7 +2940,7 @@ function Switch.PreviewRaid()
                 detail = EllesmereUI.L("Boss three"), current = true },
         }
     end
-    local shown = RB.ShowPicker({
+    local shown = ns.LoadoutPrompt.Show({
         title = EllesmereUI.L("Raid Loadout") .. " (" .. EllesmereUI.L("preview") .. ")",
         subtitle = instanceID and InstanceName(instanceID) or EllesmereUI.L("Raid"),
         choices = list,
@@ -2957,7 +2967,7 @@ function Switch.PreviewSwap()
     end
     ShowSwapPrompt(where .. " (" .. EllesmereUI.L("preview") .. ")", gear, talent, function()
         Print(EllesmereUI.L("Preview: would swap now."))
-    end, specName, nil, lo)
+    end, specName, nil, lo, true)
 end
 
 SlashCmdList.EUILOADOUTMANAGER = function(msg)
