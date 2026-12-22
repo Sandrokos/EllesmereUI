@@ -1443,6 +1443,18 @@ function Switch.GearMoving() return requests.gear ~= nil and requests.gear.verif
 -- retry.
 function Switch.LoadFailed(request, loadout)
     request.inFlight = nil
+    -- Items can still be settling right after the gear swap reports its end.
+    -- The game then refuses without a reason and sends no event once it would
+    -- accept, so this one retry has to go by time.
+    if not request.loadError and not request.settleRetried then
+        request.settleRetried = true
+        request.tries = request.tries - 1
+        DeferRequest(request, "refused without a reason, items may be settling", false, "gear", true)
+        C_Timer.After(1, function()
+            if requests.talent == request and request.waitReason == "gear" then ScheduleRequest(request) end
+        end)
+        return
+    end
     request.reportGiveUp = true
     local message = EllesmereUI.Lf("Could not load talent loadout %s.", Bad(loadout.name))
     if request.loadError then message = message .. " (" .. request.loadError .. ")" end
@@ -1802,6 +1814,31 @@ function Runes.ApplyPlace(saved, specID)
     end
     Runes.Put(saved, "place runes", EllesmereUI.L("Applied Omnium Folio runes."))
 end
+-- What the Folio holds now, to tell a real change from an update that
+-- changed nothing. It can read empty early at login.
+function Runes.NoteCurrent()
+    local now = ns.Folio.Capture()
+    Runes.last = next(now) and now or nil
+end
+-- A rune the player changes is saved to the loadout they have on. One saved
+-- without runes stays that way.
+function Runes.OnFolioUpdate(configID)
+    if not Runes.Live() or issecretvalue(configID) or configID ~= ns.Folio.ConfigID() then return end
+    local before = Runes.last
+    Runes.NoteCurrent()
+    local now = Runes.last
+    if not (before and now) or ns.Folio.OwnCommit() or Rules.SameRunes(before, now) then return end
+    -- Between two loadouts, the change belongs to neither for sure.
+    if requests.talent or Switch.pending or Switch.landing then return end
+    local spec = GetCurrentSpecID()
+    local active = spec and API.ActiveTalentConfig(spec)
+    local id = active and Rules.RuneSaveID(API.Saved.OnConfig(active) or NO_ENTRIES, Runes.loadedID)
+    local lo = id and API.Saved.Get(id)
+    Switch.Trace(true, ("rune changed: %s"):format(lo and "loadout " .. tostring(lo.name) or "no single loadout on"))
+    if not lo or type(lo.runes) ~= "table" or Rules.SameRunes(lo.runes, now) then return end
+    API.SaveRunes(lo, now)
+    Announce(EllesmereUI.Lf("Saved your Omnium Folio runes to loadout %s.", Hi(lo.name)))
+end
 -- Never true while the Folio is locked.
 function Runes.Differ(saved)
     if IS_FOREVER or type(saved) ~= "table" or not next(saved) then return false end
@@ -1824,6 +1861,9 @@ OnLoadoutActive = function(by, specID, configID, placeGear, placeRunes)
         Switch.Trace(true, ("passing loadout %s: runes and gear wait for the pick"):format(tostring(ConfigName(configID))))
         return
     end
+    -- Loadouts can share talents, so loading them by hand doesn't say which
+    -- loadout was meant.
+    if by ~= "manager" then Runes.loadedID = nil end
     -- The settle watch also runs for runes alone, and that must not
     -- change how places swap.
     if by ~= "manager" and GearFollowLive() then playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext()) end
@@ -2083,6 +2123,7 @@ local function RaidBossCheck(ctx)
             if spec and spec ~= GetCurrentSpecID() and not Switch.TalentMissing(talentID) then
                 local gear = lo.gear and not Switch.GearMissing(lo.gear) and lo.gear or nil
                 local runes = type(lo.runes) == "table" and next(lo.runes) ~= nil and lo.runes or nil
+                Runes.loadedID = lo.id
                 API.SwitchToTalentLoadout(spec, talentID, gear, runes)
                 return
             end
@@ -2171,6 +2212,7 @@ function Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
             -- You may have moved or changed spec since the
             -- prompt opened.
             if key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
+            Runes.loadedID = lo.id
             API.SwitchToTalentLoadout(pickSpec, talentID, loGear, loRunes)
         end, SpecName(pickSpec), loRunes ~= nil, lo)
     end
@@ -2257,6 +2299,7 @@ CheckAndSwap = function(gearOnly, confirmed)
     if setName and not gearAfterSwitch then
         TryEquipSet(BeginRequest("gear", setName, SourceLabel(ctx, gearSource, gearKey)))
     end
+    if placeLo then Runes.loadedID = placeLo.id end
     if talentStored then
         local request = BeginRequest("talent", StoreTalentLoadout(NormalizeTalentStored(talentStored)),
             SourceLabel(ctx, talentSource, talentKey))
@@ -2478,6 +2521,7 @@ EVENT_HANDLERS.PLAYER_ENTERING_WORLD = function(_, initialLogin, reloading)
         Switch.CheckEntry()
         ResumeRequests()
     end
+    if Runes.Live() and Runes.followOn and not Runes.last then Runes.NoteCurrent() end
     -- Past the login's own loading screen the talent lists are in, so
     -- old data still waiting can convert.
     if Switch.migrating then API._MigrateSaved(not initialLogin) end
@@ -2816,6 +2860,7 @@ EVENT_HANDLERS.EQUIPMENT_SETS_CHANGED = function()
 end
 
 local function OnTalentCatalog(event, configID)
+    if event == "TRAIT_CONFIG_UPDATED" then Runes.OnFolioUpdate(configID) end
     QueueLoadoutSettle()
     if Switch.landing and event == "TRAIT_CONFIG_LIST_UPDATED" then Switch.landing.listLoaded = true end
     Switch.WakeLanding()
@@ -2882,7 +2927,10 @@ UpdateRequestEvents = function()
     local follow = Runes.FollowLive()
     -- When the watch turns on, the active loadout is the baseline and
     -- not a change to follow.
-    if follow and not Runes.followOn then NoteActiveLoadout() end
+    if follow and not Runes.followOn then
+        NoteActiveLoadout()
+        if Runes.Live() then Runes.NoteCurrent() end
+    end
     Runes.followOn = follow
     SetEventState("PLAYER_SPECIALIZATION_CHANGED", specWatch or follow or Switch.pending or landing, true)
     -- Catalogs: a request on that channel, or the open page.
@@ -3312,6 +3360,7 @@ end
 function API.SwitchToLoadout(id)
     local lo = API.Saved and API.Saved.Get(id)
     if IS_FOREVER or not lo then return "failed" end
+    Runes.loadedID = id
     local specID = lo.configID and (lo.specID or ConfigSpec(lo.configID)) or nil
     if not specID then
         if not lo.gear then return "failed" end
@@ -3331,6 +3380,7 @@ end
 function API.SetRunesFollowTalents(value)
     SetGen("runesFollowTalents", value and true or false)
     NoteActiveLoadout()
+    if Runes.Live() then Runes.NoteCurrent() end
     UpdateRequestEvents()
     RequestRefresh()
 end

@@ -160,6 +160,20 @@ function R.RuneChanges(saved, nodes)
     return changes
 end
 
+function R.SameRunes(a, b)
+    for nodeID, entryID in pairs(a) do if b[nodeID] ~= entryID then return false end end
+    for nodeID in pairs(b) do if a[nodeID] == nil then return false end end
+    return true
+end
+
+-- The loadout a rune change goes to. ids are the ones on the active talents,
+-- and with several only the one last switched to can be meant.
+function R.RuneSaveID(ids, loadedID)
+    if #ids == 1 then return ids[1] end
+    for _, id in ipairs(ids) do if id == loadedID then return id end end
+    return nil
+end
+
 -- Numbers the Folio's nodes top to bottom, then left to right.
 function R.RuneRows(nodes)
     local list = {}
@@ -563,7 +577,7 @@ function R.PageTourSteps(forever)
         { section = "general", anchor = "gearFollows",
           text = "With Gear Follows Talents on, changing talents or spec yourself also equips the gear set saved with those talents. Turn it off here to keep your gear as it is." },
         { section = "general", anchor = "runesFollow",
-          text = "Runes Follow Talents does the same for the Omnium Folio runes saved with those talents.\nSwitch always brings a loadout's gear and runes, even with both off." },
+          text = "Runes Follow Talents does the same for the Omnium Folio runes saved with those talents, and saves rune changes you make.\nSwitch always brings a loadout's gear and runes, even with both off." },
         { section = "loadouts", anchor = "add",
           text = "Add a loadout here. A loadout is a name, talents, runes and a gear set. The talent screen has a button for this too." },
         { section = "loadouts", anchor = "gearColumn",

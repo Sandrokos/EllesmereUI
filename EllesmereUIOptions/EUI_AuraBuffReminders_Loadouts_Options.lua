@@ -1098,7 +1098,7 @@ local function BuildGeneralRows(parent, y, forIndex)
     ); y = y - h
     runesRow, h = W:DualRow(parent, y,
         { type = "toggle", text = "Runes Follow Talents",
-          tooltip = "Put a talent loadout's saved Omnium Folio runes back when it becomes active.",
+          tooltip = "Put a talent loadout's saved Omnium Folio runes back when it becomes active, and save rune changes you make to it.",
           getValue = function() return DB().runesFollowTalents and true or false end,
           setValue = function(v) LM.SetRunesFollowTalents(v) end,
           disabled = NotEnabled, disabledTooltip = "Loadout Manager" },

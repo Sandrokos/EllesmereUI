@@ -20,12 +20,17 @@ Folio.applying = false
 local commitWatch = CreateFrame("Frame")
 local function CommitDone()
     Folio.applying = false
+    Folio.doneAt = GetTime()
     commitWatch:UnregisterAllEvents()
 end
 commitWatch:SetScript("OnEvent", function(_, _, configID)
     if issecretvalue(configID) or configID ~= Folio.ConfigID() then return end
     CommitDone()
 end)
+
+-- True while handling the event of our own commit. Another frame can hear that
+-- event before or after ours, so the same frame's time counts too.
+function Folio.OwnCommit() return Folio.applying or Folio.doneAt == GetTime() end
 
 local function Call(fn, ...)
     if not fn then return nil end

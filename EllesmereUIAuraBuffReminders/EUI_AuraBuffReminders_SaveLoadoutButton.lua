@@ -63,6 +63,12 @@ local function Write(label, undoable, fn)
     fn()
 end
 
+-- For a rune the player changes with the loadout on.
+function LM.SaveRunes(lo, runes)
+    Write("Update Loadout", true, function() SL.Edit(lo.id, { runes = runes }) end)
+    Changed()
+end
+
 local function FinishUpdate(lo, setName, isNew)
     local runes = CaptureRunes()
     local fields = {}
