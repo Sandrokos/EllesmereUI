@@ -1110,7 +1110,7 @@ local function BuildGeneralRows(parent, y, forIndex)
     ); y = y - h
     _, h = W:DualRow(parent, y,
         { type = "toggle", text = "Undo Unsaved Talents",
-          tooltip = "When a swap finds talent changes you haven't applied, undo them without asking and swap. The changes are lost. Off, the swap waits.",
+          tooltip = "When a swap finds talent changes you haven't applied, undo them without asking and swap. The changes are lost. Off, it asks first.",
           getValue = function() return DB().undoTalents and true or false end,
           setValue = function(v) LM.SetUndoTalents(v) end,
           disabled = NotEnabled, disabledTooltip = "Loadout Manager" },
