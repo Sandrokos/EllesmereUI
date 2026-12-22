@@ -654,6 +654,7 @@ end
 
 CancelRequests = function()
     autoCheckSerial = autoCheckSerial + 1
+    Switch.again = nil
     CloseSwapPrompt()
     ns.LoadoutPrompt.Close()
     for _, kind in ipairs(REQUEST_KINDS) do
@@ -1329,10 +1330,8 @@ local function TalentCommitFailed(request, configID)
     if configID and configID ~= activeID and configID ~= request.activeConfigID and configID ~= request.configID then return end
     request.commitFailed = true
     if request.callingLoad then return end
-    request.inFlight = nil
-    Switch.UndoSelect(request)
-    HideSpecChangeWarning("talents")
-    DeferRequest(request, EllesmereUI.L("The talent change was interrupted."), InCombatLockdown())
+    Announce(EllesmereUI.L("The talent change was interrupted."))
+    Switch.Interrupted(request)
 end
 
 local function TalentCastEvent(event, unit, castGUID, spellID)
@@ -1827,7 +1826,8 @@ local QueueAutoCheck -- forward, defined below
 -- spec changes to.
 --
 -- A preview swaps nothing and isn't asked again after combat. Its tag goes
--- after the title, and done gets "pick" or how the window closed.
+-- after the title, and done gets "pick" or how the window closed. again is
+-- for a swap that was cut off, and asks after combat in the place's stead.
 local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, runes, lo, preview)
     CloseSwapPrompt()
     local facts = {}
@@ -1852,7 +1852,10 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, run
     -- afterwards if you are still here.
     local key = BuildAutoInstanceKey(GetCurrentInstanceContext())
     local function AfterCombat()
-        if preview then return end
+        if preview then
+            if preview.again then preview.again() end
+            return
+        end
         CombatQueue.Defer("swapPrompt", function()
             if AutomationLive() and key == BuildAutoInstanceKey(GetCurrentInstanceContext()) then QueueAutoCheck() end
         end)
@@ -1872,7 +1875,7 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, run
         onDismiss = function(why)
             if swapPrompt ~= handle then return end
             swapPrompt = nil
-            if preview then
+            if preview and not preview.again then
                 if why ~= "combat" then Print(EllesmereUI.L("Preview: Not now.")) end
                 if preview.done then preview.done(why) end
                 return
@@ -2690,6 +2693,55 @@ function Switch.EquipHeld(gear)
     TryEquipSet(request)
 end
 
+-- A swap that moving or combat cut off isn't tried again by itself. We ask,
+-- and a yes starts it over with the same gear and runes.
+function Switch.AskAgain(ask)
+    if not Gen("enabled") then return end
+    Switch.again = ask
+    ask.key = ask.key or BuildAutoInstanceKey(GetCurrentInstanceContext())
+    local function Current()
+        return Switch.again == ask and ask.key == BuildAutoInstanceKey(GetCurrentInstanceContext())
+    end
+    local function AfterCombat()
+        CombatQueue.Defer("askAgain", function()
+            if Current() then Switch.AskAgain(ask) end
+        end)
+    end
+    if ask.combat then
+        ask.combat = nil
+        AfterCombat()
+        return
+    end
+    local ctx = GetCurrentInstanceContext()
+    local lo = not IS_FOREVER and Switch.Shape(API.Saved.Get(ask.loadedID)) or nil
+    if not (lo and lo.talent and lo.talent.configID == ask.configID) then lo = nil end
+    ShowSwapPrompt(ctx.inInstance and ctx.name or ActivityLabel("world"), ask.gear, ask.stored, function()
+        if not Current() then return end
+        Switch.again = nil
+        if IS_FOREVER then return CheckAndSwap(false, true) end
+        Runes.loadedID = ask.loadedID
+        API.SwitchToTalentLoadout(ask.specID, ask.configID, ask.gear, ask.runes)
+    end, ask.specID ~= GetCurrentSpecID() and SpecName(ask.specID) or nil, ask.runes, lo, { again = AfterCombat })
+end
+function Switch.Interrupted(request, combat)
+    local held = Switch.TakeGear(request)
+    local ask = { specID = request.specID, configID = request.configID, stored = request.value,
+        gear = held and held.name or (GearFollowLive() and request.placeGear) or nil,
+        runes = request.placeRunes, loadedID = Runes.loadedID, combat = combat or InCombatLockdown() }
+    FinishRequest(request, true)
+    managerLoad = nil
+    Switch.AskAgain(ask)
+end
+-- The same for a spec change on its way to a loadout.
+function Switch.SpecInterrupted(why, combat)
+    local picked = Switch.pending
+    Switch.Drop(why)
+    Switch.AskAgain({ specID = picked.specID, configID = picked.configID,
+        stored = { configID = picked.configID, specID = picked.specID, name = ConfigName(picked.configID) },
+        gear = picked.placeGear, runes = picked.placeRunes, loadedID = Runes.loadedID,
+        combat = combat or InCombatLockdown() })
+end
+
 -- The player picked this loadout, so the place's own swap asks before
 -- undoing it.
 function Switch.PlaceGear(placeGear)
@@ -2853,14 +2905,16 @@ EVENT_HANDLERS.PLAYER_SPECIALIZATION_CHANGED = OnSpecChanged
 -- casting has its own failure event.
 EVENT_HANDLERS.PLAYER_REGEN_DISABLED = function()
     HideSpecChangeWarning()
-    if Switch.pending and not Switch.pending.castGUID then Switch.Drop("combat started before its cast") end
+    if Switch.pending and not Switch.pending.castGUID then
+        Switch.SpecInterrupted("combat started before its cast", true)
+    end
     local request = requests.talent
     if not (request and request.inFlight) or request.casting or request.callingLoad then return end
     if not request.commitCastGUID then
         -- Blizzard's queued load can refuse without a word; one that never
         -- started its commit cast by the time combat starts did not happen.
         Announce(EllesmereUI.Lf("Talent loadout %s did not load.", Bad(request.loadoutName)))
-        FinishRequest(request)
+        Switch.Interrupted(request, true)
     else
         CheckTalentCompletion(request, true)
     end
@@ -2907,7 +2961,7 @@ EVENT_HANDLERS.SPELLS_CHANGED = function()
 end
 EVENT_HANDLERS.SPECIALIZATION_CHANGE_CAST_FAILED = function()
     if not Switch.pending then return end
-    Switch.Drop("the game says its cast failed")
+    Switch.SpecInterrupted("the game says its cast failed")
     Print(EllesmereUI.L("Specialization change cancelled."))
 end
 
@@ -2950,7 +3004,7 @@ function Switch.CastEvent(event, unit, castGUID, spellID)
         ShowSpecChangeWarning("spec", EllesmereUI.Lf("%s, then %s", SpecName(Switch.pending.specID),
             ConfigName(Switch.pending.configID) or "?"))
     elseif step == "drop" then
-        Switch.Drop("its cast failed")
+        Switch.SpecInterrupted("its cast failed")
         Print(EllesmereUI.L("Specialization change cancelled."))
     end
 end
@@ -3459,6 +3513,9 @@ function API.FolioUnlocked() return ns.Folio.ConfigID() ~= nil end
 function API.SwitchToTalentLoadout(specID, configID, placeGear, placeRunes)
     specID, configID = tonumber(specID), tonumber(configID)
     if IS_FOREVER or not (specID and configID) then return "failed" end
+    -- A new pick replaces a question still open or waiting for combat.
+    Switch.again = nil
+    CloseSwapPrompt()
     local current = GetCurrentSpecID()
     -- A load still casting has its loadout selected already, but it isn't on.
     local loading = requests.talent and requests.talent.movedFrom
