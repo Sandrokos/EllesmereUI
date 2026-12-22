@@ -1822,21 +1822,23 @@ local QueueAutoCheck -- forward, defined below
 -- and runes, then Not now and Swap. Swap runs onYes, which checks you are
 -- still where you were asked. Not now or Escape skips the swap until the
 -- next one. A newer prompt, new intent or leaving Ask Before Swap closes an
--- open one without an answer. specName is the spec a loadout of another
--- spec changes to.
+-- open one without an answer. toSpec is the ID of the spec a loadout of
+-- another spec changes to.
 --
 -- A preview swaps nothing and isn't asked again after combat. Its tag goes
 -- after the title, and done gets "pick" or how the window closed. again is
 -- for a swap that was cut off, and asks after combat in the place's stead.
-local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, runes, lo, preview)
+local function ShowSwapPrompt(where, setName, talentStored, onYes, toSpec, runes, lo, preview)
     CloseSwapPrompt()
     local facts = {}
     local loSpec = lo and lo.talent and tonumber(lo.talent.specID)
-    local spec = specName or (loSpec and SpecName(loSpec))
+    local spec = toSpec or loSpec
     if spec then
-        local _, class = UnitClass("player")
-        facts[1] = { label = EllesmereUI.L("Spec"),
-            value = CreateAtlasMarkup("classicon-" .. class:lower(), 16, 16) .. " " .. spec }
+        local value = SpecName(spec)
+        for _, s in ipairs(GetSpecList()) do
+            if s.id == spec and s.icon then value = ("|T%s:16:16:0:0:64:64:5:59:5:59|t %s"):format(s.icon, value) end
+        end
+        facts[1] = { label = EllesmereUI.L("Spec"), value = value }
     end
     local name = lo and lo.name or (talentStored and TalentDisplayName(talentStored))
     if name then facts[#facts + 1] = { label = EllesmereUI.L("Loadout"), value = name } end
@@ -1865,7 +1867,7 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, run
         title = EllesmereUI.L("Swap Loadout") .. (preview and preview.tag or ""),
         subtitle = where,
         facts = facts,
-        confirmText = specName and EllesmereUI.L("Change Spec") or EllesmereUI.L("Swap"),
+        confirmText = toSpec and EllesmereUI.L("Change Spec") or EllesmereUI.L("Swap"),
         onPick = function()
             if swapPrompt ~= handle then return end
             swapPrompt = nil
@@ -2326,7 +2328,7 @@ function Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
             if key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
             Runes.loadedID = lo.id
             API.SwitchToTalentLoadout(pickSpec, talentID, loGear, loRunes)
-        end, SpecName(pickSpec), loRunes, lo)
+        end, pickSpec, loRunes, lo)
     end
     return action, setName, talentStored, runes, lo
 end
@@ -2721,7 +2723,7 @@ function Switch.AskAgain(ask)
         if IS_FOREVER then return CheckAndSwap(false, true) end
         Runes.loadedID = ask.loadedID
         API.SwitchToTalentLoadout(ask.specID, ask.configID, ask.gear, ask.runes)
-    end, ask.specID ~= GetCurrentSpecID() and SpecName(ask.specID) or nil, ask.runes, lo, { again = AfterCombat })
+    end, ask.specID ~= GetCurrentSpecID() and ask.specID or nil, ask.runes, lo, { again = AfterCombat })
 end
 function Switch.Interrupted(request, combat)
     local held = Switch.TakeGear(request)
@@ -3247,16 +3249,15 @@ function Switch.PreviewPlace(kind, step)
         talent = kind ~= "riding" and { name = EllesmereUI.L("Sample talents") } or nil
         lo = nil
     end
-    local specName
+    local toSpec
     if kind == "spec" then
         for _, s in ipairs(GetSpecList()) do
-            if s.id ~= GetCurrentSpecID() then specName = s.name break end
+            if s.id ~= GetCurrentSpecID() then toSpec = s.id break end
         end
-        specName = specName or EllesmereUI.L("Another spec")
     end
     ShowSwapPrompt(Switch.PreviewWhere(kind), gear, talent, function()
         Print(EllesmereUI.L("Preview: would swap now."))
-    end, specName, lo and lo.runes, lo, step)
+    end, toSpec, lo and lo.runes, lo, step)
 end
 
 -- Steps through every kind of place. Picking the row or Not now goes on to
@@ -3285,13 +3286,13 @@ function Switch.PreviewSwap()
     local lo = act and PlaceLoadoutFor(ctx, act) or Switch.Shape((API.Saved.List() or NO_ENTRIES)[1])
     local gear, talent = lo and lo.gear, lo and lo.talent
     local spec = talent and tonumber(talent.specID)
-    local specName = spec and spec ~= GetCurrentSpecID() and SpecName(spec) or nil
+    local toSpec = spec and spec ~= GetCurrentSpecID() and spec or nil
     if not gear and not talent then
         gear, talent = EllesmereUI.L("Sample gear"), { name = EllesmereUI.L("Sample talents") }
     end
     ShowSwapPrompt(where, gear, talent, function()
         Print(EllesmereUI.L("Preview: would swap now."))
-    end, specName, lo and lo.runes, lo, { tag = " (" .. EllesmereUI.L("preview") .. ")" })
+    end, toSpec, lo and lo.runes, lo, { tag = " (" .. EllesmereUI.L("preview") .. ")" })
 end
 
 SlashCmdList.EUILOADOUTMANAGER = function(msg)
