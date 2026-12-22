@@ -3166,11 +3166,12 @@ function EllesmereUI.ShowPickMenu(anchor, opts)
             end
         end)
         menu:SetScript("OnShow", function(self) self._catcher:Show() end)
-        -- Controller cursor: on its overlay layer the menu is created hidden, so the
-        -- layer shows only with it; the menu and its catcher block what they cover
+        -- Frames start shown, so without this the first open would
+        -- skip OnShow.
+        menu:Hide()
+        -- Controller cursor: the menu and its catcher block what they cover
         -- without being stops, and Cancel clicks the catcher (closing the menu).
         if EllesmereUI.PadCP() then
-            menu:Hide()
             EllesmereUI.PadHint(menu, "nodepass")
             EllesmereUI.PadHint(catcher, "nodepass")
             menu.CloseButton = catcher
