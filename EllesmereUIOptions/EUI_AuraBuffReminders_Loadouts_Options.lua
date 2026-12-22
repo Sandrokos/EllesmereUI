@@ -1108,6 +1108,13 @@ local function BuildGeneralRows(parent, y, forIndex)
           setValue = function(v) LM.SetSaveButton(v) end,
           disabled = NotEnabled, disabledTooltip = "Loadout Manager" }
     ); y = y - h
+    _, h = W:DualRow(parent, y,
+        { type = "toggle", text = "Undo Unsaved Talents",
+          tooltip = "When a swap finds talent changes you haven't applied, undo them without asking and swap. The changes are lost. Off, the swap waits.",
+          getValue = function() return DB().undoTalents and true or false end,
+          setValue = function(v) LM.SetUndoTalents(v) end,
+          disabled = NotEnabled, disabledTooltip = "Loadout Manager" },
+        EllesmereUI.BlankRowCfg()); y = y - h
     if not forIndex then
         tourAnchors.gearFollows, tourAnchors.runesFollow = gearRow._rightRegion, runesRow._leftRegion
     end

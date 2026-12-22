@@ -48,6 +48,7 @@ local GENERAL_DEFAULTS = {
     specSwap = true,     -- re-run swaps when your specialization changes inside an instance
     specWarning = true,  -- the DON'T MOVE panel while a talent loadout loads
     askBeforeSwap = false, -- a Yes / No prompt before every automatic swap (the Auto-Swap dropdown)
+    undoTalents = false, -- a swap undoes unsaved talent changes instead of waiting (retail)
     -- These only act while `enabled` is on, so they can default on.
     gearFollowsTalents = true, -- equips a talent loadout's gear set once it becomes active (retail)
     runesFollowTalents = true, -- puts its saved Omnium Folio runes back too (retail)
@@ -1178,6 +1179,17 @@ local function HasStagedTalentChanges(activeID)
     return nil
 end
 
+-- Undoes unsaved talent changes that hold up this swap. A selected loadout is
+-- most likely on underneath them, so only the player's own answer undoes
+-- edits to it. True once they are gone.
+function Switch.UndoStaged(request, activeID, selected)
+    if not Gen("undoTalents") or (selected and not (request.manual or request.confirmed)) then return false end
+    local ok, undone = pcall(C_Traits.RollbackConfig, activeID)
+    if not ok or not undone or HasStagedTalentChanges(activeID) ~= false then return false end
+    Announce(EllesmereUI.L("Undid your unsaved talent changes."))
+    return true
+end
+
 -- A talent commit casting now (the talent UI's Apply, or an earlier load)
 -- refuses another load until it ends. The cast's spell can read secret.
 local function CommitCastRunning()
@@ -1673,9 +1685,11 @@ TryLoadTalentLoadout = function(request)
         return
     end
     -- The load drops changes staged in the talent UI without the confirmation
-    -- Blizzard's own loadout menu asks for, so an automatic swap waits, without
-    -- a word while its loadout is selected (most likely in place already).
-    if HasStagedTalentChanges(C_ClassTalents.GetActiveConfigID()) == true then
+    -- Blizzard's own loadout menu asks for, so the swap waits unless the player
+    -- chose to undo them. An automatic one waits without a word while its
+    -- loadout is selected (most likely in place already).
+    local activeID = C_ClassTalents.GetActiveConfigID()
+    if HasStagedTalentChanges(activeID) == true and not Switch.UndoStaged(request, activeID, selected) then
         DeferRequest(request, EllesmereUI.L("Talent swap held: you have unsaved talent changes."), false, "availability", selected)
         return
     end
@@ -3472,6 +3486,10 @@ function API.SetGearFollowsTalents(value)
     NoteActiveLoadout()
     UpdateRequestEvents()
     RequestRefresh()
+end
+
+function API.SetUndoTalents(value)
+    SetGen("undoTalents", value and true or false)
 end
 
 -- The button isn't built or hooked until this is on.
