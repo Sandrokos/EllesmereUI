@@ -642,6 +642,7 @@ FinishRequest = function(request)
     if not request or requests[request.kind] ~= request then return end
     if Switch.tracing then Switch.Trace(request, "request finished at " .. (tostring(debugstack and debugstack(2, 1, 0) or "?"):match("([%w_]+%.lua:%d+)") or "?")) end
     requests[request.kind] = nil
+    Switch.UndoSelect(request)
     if request.kind == "talent" then HideSpecChangeWarning("talents") else Switch.GearDone() end
     UpdateRequestEvents()
 end
@@ -1242,6 +1243,7 @@ end
 
 local function CompleteTalentRequest(request)
     if not RequestIsCurrent(request) then return end
+    request.movedFrom = nil -- landed, so the selection stays
     FinishRequest(request)
     Switch.Select(request)
     if Switch.tracing then Switch.Trace(request, "talents on, talent page shows " .. Switch.PanelShows()) end
@@ -1309,6 +1311,7 @@ local function TalentCommitFailed(request, configID)
     request.commitFailed = true
     if request.callingLoad then return end
     request.inFlight = nil
+    Switch.UndoSelect(request)
     HideSpecChangeWarning("talents")
     DeferRequest(request, EllesmereUI.L("The talent change was interrupted."), InCombatLockdown())
 end
@@ -1444,6 +1447,7 @@ function Switch.GearMoving() return requests.gear ~= nil and requests.gear.verif
 -- retry.
 function Switch.LoadFailed(request, loadout)
     request.inFlight = nil
+    Switch.UndoSelect(request)
     -- Items can still be settling right after the gear swap reports its end.
     -- The game then refuses without a reason and sends no event once it would
     -- accept, so this one retry has to go by time.
@@ -1534,6 +1538,7 @@ function Switch.SendLoad(request)
             outcome, tostring(result), tostring(request.loadError), tostring(request.casting)))
         Switch.Trace(request, "talent page shows " .. Switch.PanelShows())
     end
+    if outcome == "sent" then Switch.SelectEarly(request) end
     return outcome
 end
 -- A direct load leaves the talent panel's selected loadout alone, so we move
@@ -1543,6 +1548,28 @@ function Switch.Select(request)
     local ok, selected = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, request.specID)
     if ok and selected == request.configID then return end
     pcall(C_ClassTalents.UpdateLastSelectedSavedConfigID, request.specID, request.configID)
+end
+-- A panel with nothing selected yet reads the selected loadout when it opens.
+-- That can be while our cast still runs, so we move the selection as the load
+-- starts and take it back if the load doesn't land.
+function Switch.SelectEarly(request)
+    if not request.direct or request.movedFrom then return end
+    local held, shown = pcall(function() return PlayerSpellsFrame.TalentsFrame.LoadSystem:GetSelectionID() end)
+    if held and shown ~= nil then return end
+    local ok, selected = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, request.specID)
+    if not ok or selected == request.configID then return end
+    request.movedFrom = { configID = selected }
+    pcall(C_ClassTalents.UpdateLastSelectedSavedConfigID, request.specID, request.configID)
+end
+function Switch.UndoSelect(request)
+    local from = request.movedFrom
+    if not from then return end
+    request.movedFrom = nil
+    -- Something else selected since then stays.
+    local ok, selected = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, request.specID)
+    if ok and selected == request.configID then
+        pcall(C_ClassTalents.UpdateLastSelectedSavedConfigID, request.specID, from.configID)
+    end
 end
 -- If the load's cast never started, the next check may send it again. Events
 -- fired inside our own call don't count.
