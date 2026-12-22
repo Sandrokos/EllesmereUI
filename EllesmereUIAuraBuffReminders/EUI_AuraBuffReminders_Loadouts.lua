@@ -48,7 +48,6 @@ local GENERAL_DEFAULTS = {
     specSwap = true,     -- re-run swaps when your specialization changes inside an instance
     specWarning = true,  -- the DON'T MOVE panel while a talent loadout loads
     askBeforeSwap = false, -- a Yes / No prompt before every automatic swap (the Auto-Swap dropdown)
-    undoTalents = false, -- a swap undoes unsaved talent changes without asking (retail)
     -- These only act while `enabled` is on, so they can default on.
     gearFollowsTalents = true, -- equips a talent loadout's gear set once it becomes active (retail)
     runesFollowTalents = true, -- puts its saved Omnium Folio runes back too (retail)
@@ -647,7 +646,6 @@ FinishRequest = function(request, dropped)
     if Switch.tracing then Switch.Trace(request, "request finished at " .. (tostring(debugstack and debugstack(2, 1, 0) or "?"):match("([%w_]+%.lua:%d+)") or "?")) end
     requests[request.kind] = nil
     Switch.UndoSelect(request)
-    Switch.CloseUndo(request)
     if request.kind == "talent" then HideSpecChangeWarning("talents") else Switch.GearDone() end
     UpdateRequestEvents()
     local gear = Switch.TakeGear(request)
@@ -1186,53 +1184,14 @@ local function HasStagedTalentChanges(activeID)
 end
 
 -- Undoes unsaved talent changes that hold up this swap. A selected loadout is
--- most likely on underneath them, so only the player's own answer undoes
--- edits to it. True once they are gone.
+-- most likely on underneath them, so an automatic swap leaves edits to it
+-- alone. True once they are gone.
 function Switch.UndoStaged(request, activeID, selected)
-    if not request.undoConfirmed then
-        if not Gen("undoTalents") or (selected and not (request.manual or request.confirmed)) then return false end
-    end
+    if selected and not (request.manual or request.confirmed) then return false end
     local ok, undone = pcall(C_Traits.RollbackConfig, activeID)
     if not ok or not undone or HasStagedTalentChanges(activeID) ~= false then return false end
     Announce(EllesmereUI.L("Undid your unsaved talent changes."))
     return true
-end
--- Asks whether to undo them. The request waits for the answer, and goes on by
--- itself if the changes are applied or undone meanwhile. True while the
--- question stands.
-function Switch.AskUndo(request)
-    if request.undoConfirmed then return false end
-    if request.undoAsked then return true end
-    local facts = {
-        { label = EllesmereUI.L("Unsaved"), value = EllesmereUI.L("You have talent changes you haven't applied. Swapping loses them.") },
-        { label = EllesmereUI.L("Loadout"), value = request.loadoutName },
-    }
-    if request.heldGear then facts[3] = { label = EllesmereUI.L("Gear Set"), value = request.heldGear.name } end
-    local handle = ns.LoadoutPrompt.Show({
-        title = EllesmereUI.L("Undo Talent Changes?"),
-        facts = facts,
-        confirmText = EllesmereUI.L("Undo and Swap"),
-        onPick = function()
-            request.undoPrompt, request.undoConfirmed = nil, true
-            if RequestIsCurrent(request) then ScheduleRequest(request) end
-        end,
-        onDismiss = function(why)
-            request.undoPrompt = nil
-            if why ~= "combat" then FinishRequest(request, true) return end
-            CombatQueue.Defer("undoPrompt", function()
-                request.undoAsked = nil
-                if RequestIsCurrent(request) then ScheduleRequest(request) end
-            end)
-        end,
-    })
-    if not handle then return false end
-    request.undoAsked, request.undoPrompt = true, handle
-    return true
-end
-function Switch.CloseUndo(request)
-    local handle = request.undoPrompt
-    request.undoPrompt = nil
-    if handle then ns.LoadoutPrompt.Close(handle) end
 end
 
 -- A talent commit casting now (the talent UI's Apply, or an earlier load)
@@ -1732,24 +1691,17 @@ TryLoadTalentLoadout = function(request)
         DeferRequest(request, EllesmereUI.L("Talent swap held: a talent change is in progress."), false, "availability")
         return
     end
-    -- The load drops changes staged in the talent UI without the confirmation
-    -- Blizzard's own loadout menu asks for, so we ask first unless the player
-    -- chose not to be. An automatic swap waits without a word while its loadout
-    -- is selected (most likely in place already).
+    -- Changes staged in the talent UI would hide whether the load landed, so the
+    -- swap undoes them first. It waits only if the game won't, or without a word
+    -- while its loadout is selected (most likely in place already).
     local activeID = C_ClassTalents.GetActiveConfigID()
     if HasStagedTalentChanges(activeID) == true and not Switch.UndoStaged(request, activeID, selected) then
         -- Those edits may never be applied, and the right loadout is on
         -- under them, so its gear doesn't wait.
         if selected then Switch.EquipHeld(Switch.TakeGear(request)) end
-        if (not selected or request.manual or request.confirmed) and Switch.AskUndo(request) then
-            request.tries = request.tries - 1 -- waiting for an answer costs no try
-            DeferRequest(request, "asking whether to undo unsaved talent changes", false, "availability", true)
-            return
-        end
         DeferRequest(request, EllesmereUI.L("Talent swap held: you have unsaved talent changes."), false, "availability", selected)
         return
     end
-    Switch.CloseUndo(request)
     request.waitReason, request.restriction = nil, nil
 
     -- Already applied (selected, and its talents match the live build): like
@@ -3579,10 +3531,6 @@ function API.SetGearFollowsTalents(value)
     NoteActiveLoadout()
     UpdateRequestEvents()
     RequestRefresh()
-end
-
-function API.SetUndoTalents(value)
-    SetGen("undoTalents", value and true or false)
 end
 
 -- The button isn't built or hooked until this is on.
