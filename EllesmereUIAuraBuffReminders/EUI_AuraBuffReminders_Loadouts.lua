@@ -633,19 +633,24 @@ RequestIsCurrent = function(request)
     end
     if request.contextKey ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then
         Switch.Trace(request, "ended: place or spec changed since the request began")
-        FinishRequest(request)
+        FinishRequest(request, true)
         return false
     end
     return true
 end
 
-FinishRequest = function(request)
+-- Gear held for a talent request goes on when that request ends, however it
+-- ended. dropped is for one that is cancelled or replaced, which takes its
+-- gear with it.
+FinishRequest = function(request, dropped)
     if not request or requests[request.kind] ~= request then return end
     if Switch.tracing then Switch.Trace(request, "request finished at " .. (tostring(debugstack and debugstack(2, 1, 0) or "?"):match("([%w_]+%.lua:%d+)") or "?")) end
     requests[request.kind] = nil
     Switch.UndoSelect(request)
     if request.kind == "talent" then HideSpecChangeWarning("talents") else Switch.GearDone() end
     UpdateRequestEvents()
+    local gear = Switch.TakeGear(request)
+    if not dropped then Switch.EquipHeld(gear) end
 end
 
 CancelRequests = function()
@@ -654,12 +659,12 @@ CancelRequests = function()
     ns.LoadoutPrompt.Close()
     for _, kind in ipairs(REQUEST_KINDS) do
         local request = requests[kind]
-        if request then FinishRequest(request) end
+        if request then FinishRequest(request, true) end
     end
 end
 
 local function BeginRequest(kind, value, reason)
-    FinishRequest(requests[kind])
+    FinishRequest(requests[kind], true)
     local request = {
         kind = kind, value = value, reason = reason,
         contextKey = BuildAutoInstanceKey(GetCurrentInstanceContext()),
@@ -1256,6 +1261,7 @@ end
 local function CompleteTalentRequest(request)
     if not RequestIsCurrent(request) then return end
     request.movedFrom = nil -- landed, so the selection stays
+    local gear = Switch.TakeGear(request)
     FinishRequest(request)
     Switch.Select(request)
     if Switch.tracing then Switch.Trace(request, "talents on, talent page shows " .. Switch.PanelShows()) end
@@ -1263,9 +1269,11 @@ local function CompleteTalentRequest(request)
     -- The loadout's linked gear follows when the place named none. The
     -- gear channel is free again by now.
     if not IS_FOREVER and request.specID and request.configID then
-        OnLoadoutActive("manager", request.specID, request.configID, request.placeGear, request.placeRunes)
+        OnLoadoutActive("manager", request.specID, request.configID, not gear and request.placeGear or nil, request.placeRunes)
         managerLoad = nil
     end
+    -- Runes are talents too, so they go out before any item moves.
+    Switch.EquipHeld(gear)
 end
 
 -- final: combat started, so the load ends here whatever the evidence says.
@@ -1690,6 +1698,9 @@ TryLoadTalentLoadout = function(request)
     -- loadout is selected (most likely in place already).
     local activeID = C_ClassTalents.GetActiveConfigID()
     if HasStagedTalentChanges(activeID) == true and not Switch.UndoStaged(request, activeID, selected) then
+        -- Those edits may never be applied, and the right loadout is on
+        -- under them, so its gear doesn't wait.
+        if selected then Switch.EquipHeld(Switch.TakeGear(request)) end
         DeferRequest(request, EllesmereUI.L("Talent swap held: you have unsaved talent changes."), false, "availability", selected)
         return
     end
@@ -1701,17 +1712,19 @@ TryLoadTalentLoadout = function(request)
     if selected then
         request.talentSelection = GetTalentSelection(loadout.configID)
         if ActiveTalentsMatch(request) == true then
+            local gear = Switch.TakeGear(request)
             FinishRequest(request)
             -- The spec already had this loadout selected. No
             -- load comes, so its gear follows from here.
             if request.manual then
                 Switch.Trace(true, ("%s already in place: its gear follows"):format(tostring(loadout.name)))
-                OnLoadoutActive("manager", loadout.specID, loadout.configID, request.placeGear, request.placeRunes)
+                OnLoadoutActive("manager", loadout.specID, loadout.configID, not gear and request.placeGear or nil, request.placeRunes)
             elseif request.placeRunes then
                 -- The place's talents are already on, so its
                 -- runes go on now.
                 Runes.ApplyPlace(request.placeRunes, loadout.specID)
             end
+            Switch.EquipHeld(gear)
             return
         end
     end
@@ -2393,7 +2406,8 @@ CheckAndSwap = function(gearOnly, confirmed)
         end
     end
 
-    if setName and not gearAfterSwitch then
+    local talentsFirst = not IS_FOREVER and TalentNeedsSwap(talentStored)
+    if setName and not gearAfterSwitch and not talentsFirst then
         TryEquipSet(BeginRequest("gear", setName, SourceLabel(ctx, gearSource, gearKey)))
     end
     if placeLo then Runes.loadedID = placeLo.id end
@@ -2406,7 +2420,10 @@ CheckAndSwap = function(gearOnly, confirmed)
         -- alone. With none here, the linked set follows.
         request.placeGear = setName or (not IS_FOREVER and (GetAssignedSetForContext(ctx))) or nil
         -- If the talents have to change, the runes wait for them.
-        if placeRunes and TalentNeedsSwap(talentStored) then request.placeRunes, placeRunes = placeRunes, nil end
+        if talentsFirst then
+            request.placeRunes, placeRunes = placeRunes, nil
+            if setName then Switch.HoldGear(request, setName, SourceLabel(ctx, gearSource, gearKey)) end
+        end
         TryLoadTalentLoadout(request)
     end
     if placeRunes then Runes.ApplyPlace(placeRunes, GetCurrentSpecID()) end
@@ -2656,6 +2673,24 @@ EVENT_HANDLERS.ENCOUNTER_END = function(_, encounterID, _, _, _, success)
     if InCombatLockdown() then CombatQueue.Defer("raidBossKill", Recheck) else Recheck() end
 end
 
+-- The game refuses talents while items move or settle, so a swap's gear waits
+-- on its talent request.
+function Switch.HoldGear(request, name, reason, manual)
+    request.heldGear = { name = name, reason = reason, manual = manual }
+    Switch.Trace(request, ("gear set %s waits for the talents"):format(tostring(name)))
+end
+function Switch.TakeGear(request)
+    local gear = request.heldGear
+    request.heldGear = nil
+    return gear
+end
+function Switch.EquipHeld(gear)
+    if not gear or not GearNeedsSwap(gear.name) then return end
+    local request = BeginRequest("gear", gear.name, gear.reason)
+    request.manual = gear.manual
+    TryEquipSet(request)
+end
+
 -- The player picked this loadout, so the place's own swap asks before
 -- undoing it.
 function Switch.PlaceGear(placeGear)
@@ -2682,11 +2717,15 @@ function Switch.Applied(picked)
 end
 function Switch.Load(specID, configID, placeGear, placeRunes, afterSpec)
     Switch.landing = nil
-    Switch.PlaceGear(placeGear)
+    -- This gear replaces one still waiting to go on. One already moving has
+    -- to finish first.
+    if placeGear and not Switch.GearMoving() then FinishRequest(requests.gear, true) end
+    playerPickedPlace = BuildPlaceKey(GetCurrentInstanceContext())
     local stored = StoreTalentLoadout({ configID = configID, name = ConfigName(configID), specID = specID })
     local request = BeginRequest("talent", stored, EllesmereUI.L("your pick"))
     request.manual = true
     request.placeGear, request.placeRunes, request.afterSpec = placeGear, placeRunes, afterSpec
+    if placeGear then Switch.HoldGear(request, placeGear, EllesmereUI.L("your pick"), true) end
     Switch.Trace(true, ("load %s (config %s, spec %s)"):format(tostring(stored.name), tostring(configID), tostring(specID)))
     TryLoadTalentLoadout(request)
 end
@@ -3422,9 +3461,17 @@ function API.SwitchToTalentLoadout(specID, configID, placeGear, placeRunes)
     specID, configID = tonumber(specID), tonumber(configID)
     if IS_FOREVER or not (specID and configID) then return "failed" end
     local current = GetCurrentSpecID()
+    -- A load still casting has its loadout selected already, but it isn't on.
+    local loading = requests.talent and requests.talent.movedFrom
+    local active
+    if loading then
+        active = loading.configID
+    elseif current then
+        active = C_ClassTalents.GetLastSelectedSavedConfigID(current)
+    end
     local step = Rules.SwitchStep({
         inCombat = InCombatLockdown(), currentSpecID = current, targetSpecID = specID,
-        activeConfigID = current and C_ClassTalents.GetLastSelectedSavedConfigID(current) or nil,
+        activeConfigID = active,
         targetConfigID = configID,
     })
     Switch.Trace(true, ("Switch: spec %s -> %s, config %s -> %s"):format(tostring(current), tostring(specID),
