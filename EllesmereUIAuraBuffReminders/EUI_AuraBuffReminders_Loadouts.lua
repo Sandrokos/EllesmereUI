@@ -1244,6 +1244,7 @@ local function CompleteTalentRequest(request)
     if not RequestIsCurrent(request) then return end
     FinishRequest(request)
     Switch.Select(request)
+    if Switch.tracing then Switch.Trace(request, "talents on, talent page shows " .. Switch.PanelShows()) end
     RequestRefresh()
     -- The loadout's linked gear follows when the place named none. The
     -- gear channel is free again by now.
@@ -1461,15 +1462,54 @@ function Switch.LoadFailed(request, loadout)
     DeferRequest(request, message)
 end
 
+-- Blizzard's talent panel, once it has a selected loadout, never reads it
+-- again after an addon's load. It would keep showing the old name, and saving
+-- there would overwrite the old loadout. Setting its dropdown ourselves would
+-- taint it, so the load goes through the panel. False when the panel shows the
+-- right loadout, will read it on its next opening, or would refuse.
+function Switch.PanelIsStale(request)
+    local panel = PlayerSpellsFrame and PlayerSpellsFrame.TalentsFrame
+    if not panel then return false end
+    local ok, stale = pcall(function()
+        local shown = panel.LoadSystem:GetSelectionID()
+        if shown == request.configID then return false end
+        local held = shown ~= nil and panel.LoadSystem:IsSelectionIDValid(shown)
+        if not (held or panel:IsShown()) then return false end
+        return panel.variablesLoaded and panel.configIDToName[request.configID] == request.loadoutName
+            and not (panel:IsInspecting() or panel:IsCommitInProgress() or panel:IsSpecActivationInProgress())
+    end)
+    return ok and stale and ActiveTalentsMatch(request) ~= true
+end
+
+-- For the trace: what the panel shows, or "none" before its first opening.
+function Switch.PanelShows()
+    local ok, text = pcall(function()
+        local panel = PlayerSpellsFrame.TalentsFrame
+        return ("%s (open %s, busy %s)"):format(tostring(panel.LoadSystem:GetSelectionID()), tostring(panel:IsShown()),
+            tostring(panel:IsCommitInProgress()))
+    end)
+    return ok and text or "none"
+end
+
+-- The panel refuses without an event. Once it takes a load, it has a commit
+-- in progress.
+function Switch.PanelRefused(request)
+    if not request.viaPanel or request.commitCastGUID or request.commitSignal then return false end
+    local ok, busy = pcall(function() return PlayerSpellsFrame.TalentsFrame:IsCommitInProgress() end)
+    return not (ok and busy)
+end
+
 -- We load by config ID because the by-name command goes through Blizzard's
--- talent panel, which can refuse silently. Only leaving the Starter Build
--- goes by name, so the panel clears its flag.
+-- talent panel, which can refuse silently. By name is for leaving the Starter
+-- Build, so the panel clears its flag, and once for a panel left stale.
 function Switch.SendLoad(request)
     request.sends = (request.sends or 0) + 1
     request.talentEvent = nil
     request.callingLoad = true
     local okStarter, starter = pcall(C_ClassTalents.GetStarterBuildActive)
-    request.direct = not (okStarter and starter)
+    request.viaPanel = not (okStarter and starter) and not request.panelTried and Switch.PanelIsStale(request)
+    request.panelTried = request.panelTried or request.viaPanel
+    request.direct = not (okStarter and starter) and not request.viaPanel
     local ok, result, reason
     if request.direct then
         ok, result, reason = pcall(C_ClassTalents.LoadConfig, request.configID, true)
@@ -1492,6 +1532,7 @@ function Switch.SendLoad(request)
         Switch.Trace(request, ("load %s (config %s, send %d, direct %s) -> %s, result %s, reason %s, casting %s"):format(
             tostring(request.loadoutName), tostring(request.configID), request.sends, tostring(request.direct),
             outcome, tostring(result), tostring(request.loadError), tostring(request.casting)))
+        Switch.Trace(request, "talent page shows " .. Switch.PanelShows())
     end
     return outcome
 end
@@ -1517,6 +1558,7 @@ function Switch.AfterPassing(request)
     if not request.afterSpec then return false end
     request.afterSpec = nil
     request.supersededCastGUID = request.commitCastGUID
+    request.panelTried = nil
     request.commitCastGUID, request.commitCastSucceeded, request.updatedAfterCast, request.commitSignal = nil, nil, nil, nil
     local outcome = Switch.SendLoad(request)
     if outcome == "failed" then Switch.LoadFailed(request, { name = request.loadoutName }) end
@@ -1524,6 +1566,15 @@ function Switch.AfterPassing(request)
 end
 -- Returns true when it ended the request or sent the load again.
 function Switch.Resend(request)
+    if Switch.PanelRefused(request) then
+        local outcome = Switch.SendLoad(request)
+        if outcome == "done" then
+            CompleteTalentRequest(request)
+        elseif outcome == "failed" then
+            Switch.LoadFailed(request, { name = request.loadoutName })
+        end
+        return true
+    end
     if not request.talentEvent then return false end
     local cast = request.commitCastGUID or request.commitCastSucceeded
     local busy = CommitCastRunning() or Switch.GearMoving()
@@ -1635,7 +1686,7 @@ TryLoadTalentLoadout = function(request)
     request.talentSelection = request.talentSelection or GetTalentSelection(loadout.configID)
     request.supersededCastGUID = lastTalentRequest and lastTalentRequest.commitCastGUID
     lastTalentRequest = request
-    request.inFlight, request.sends = true, 0
+    request.inFlight, request.sends, request.panelTried = true, 0, nil
     request.commitSignal, request.commitCastGUID, request.commitFailed = nil, nil, nil
     request.commitCastSucceeded, request.updatedAfterCast, request.casting = nil, nil, nil
     UpdateRequestEvents()
