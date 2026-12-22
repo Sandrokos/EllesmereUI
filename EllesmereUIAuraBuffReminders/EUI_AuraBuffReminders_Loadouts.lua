@@ -2730,6 +2730,10 @@ function Switch.Interrupted(request, combat)
         runes = request.placeRunes, loadedID = Runes.loadedID, combat = combat or InCombatLockdown() }
     FinishRequest(request, true)
     managerLoad = nil
+    -- The cut-off load leaves its own talents behind as unsaved changes.
+    local activeID = not IS_FOREVER and C_ClassTalents.GetActiveConfigID()
+    if activeID and HasStagedTalentChanges(activeID) == true then pcall(C_Traits.RollbackConfig, activeID) end
+    RequestRefresh()
     Switch.AskAgain(ask)
 end
 -- The same for a spec change on its way to a loadout.
@@ -3489,9 +3493,12 @@ function API.ListTalentLoadoutsForSpec(specID)
     table.sort(list, ByNameLowerAsc)
     return list
 end
--- Nil when the spec has none selected.
+-- Nil when the spec has none selected. A load still casting has its loadout
+-- selected already, but until it lands the one before it is on.
 function API.ActiveTalentConfig(specID)
     if IS_FOREVER or not specID then return nil end
+    local loading = requests.talent
+    if loading and loading.movedFrom and loading.specID == specID then return loading.movedFrom.configID end
     local ok, configID = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, specID)
     return ok and configID or nil
 end
@@ -3517,17 +3524,9 @@ function API.SwitchToTalentLoadout(specID, configID, placeGear, placeRunes)
     Switch.again = nil
     CloseSwapPrompt()
     local current = GetCurrentSpecID()
-    -- A load still casting has its loadout selected already, but it isn't on.
-    local loading = requests.talent and requests.talent.movedFrom
-    local active
-    if loading then
-        active = loading.configID
-    elseif current then
-        active = C_ClassTalents.GetLastSelectedSavedConfigID(current)
-    end
     local step = Rules.SwitchStep({
         inCombat = InCombatLockdown(), currentSpecID = current, targetSpecID = specID,
-        activeConfigID = active,
+        activeConfigID = API.ActiveTalentConfig(current),
         targetConfigID = configID,
     })
     Switch.Trace(true, ("Switch: spec %s -> %s, config %s -> %s"):format(tostring(current), tostring(specID),

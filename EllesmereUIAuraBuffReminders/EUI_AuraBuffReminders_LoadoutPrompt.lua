@@ -128,7 +128,7 @@ end
 local function EnsurePicker()
     if picker then return picker end
     picker = CreateFrame("Frame", "EUILoadoutPrompt", UIParent)
-    picker:SetFrameStrata("DIALOG")
+    picker:SetFrameStrata("FULLSCREEN_DIALOG") -- above the options window
     picker:SetWidth(PICKER_W)
     picker:SetPoint("CENTER", UIParent, "CENTER", 0, 180)
     picker:EnableMouse(true)
