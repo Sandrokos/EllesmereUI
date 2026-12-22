@@ -3,7 +3,7 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 --  EUI_AuraBuffReminders_LoadoutPrompt.lua  --  Loadout Manager prompt
 --  The window that asks before a swap, on entry anywhere. A raid whose
 --  bosses need different loadouts lists each as a row to click. Every other
---  place has one loadout, shown as a line per part (spec, loadout, gear set)
+--  place has one loadout, shown as a line per part (spec, loadout, gear set, runes)
 --  above Not now and a Swap button. Both clients.
 --  EUI_AuraBuffReminders_Loadouts.lua decides when to ask.
 -------------------------------------------------------------------------------
@@ -13,7 +13,9 @@ ns.LoadoutPrompt = P
 
 local PICKER_W, PAD, GAP = 360, 16, 8
 local FACT_W = 90 -- the labels' column
-local picker, pickerOpts, pickerRows, factRows = nil, nil, {}, {}
+local CHIP, CHIP_GAP = 20, 4
+local CHIPS_PER_LINE = math.floor((PICKER_W - PAD * 2 - FACT_W + CHIP_GAP) / (CHIP + CHIP_GAP))
+local picker, pickerOpts, pickerRows, factRows, runeChips = nil, nil, {}, {}, {}
 
 local function Font(parent, size, r, g, b, a)
     local fs = parent:CreateFontString(nil, "OVERLAY")
@@ -77,6 +79,45 @@ local function Fact(i)
     return fact
 end
 
+-- A rune's icon, with a red border when another rune is on in its place.
+local function RuneChip(i)
+    local chip = runeChips[i]
+    if chip then return chip end
+    chip = CreateFrame("Frame", nil, picker)
+    chip._runeChip = true
+    chip:SetSize(CHIP, CHIP)
+    chip.border = chip:CreateTexture(nil, "BACKGROUND")
+    chip.border:SetPoint("TOPLEFT", -1, 1)
+    chip.border:SetPoint("BOTTOMRIGHT", 1, -1)
+    chip.icon = chip:CreateTexture(nil, "ARTWORK")
+    chip.icon:SetAllPoints()
+    chip.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    chip:EnableMouse(true)
+    chip:SetScript("OnEnter", function(self) EllesmereUI.ShowWidgetTooltip(self, self.tip) end)
+    chip:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
+    runeChips[i] = chip
+    return chip
+end
+
+-- Lays out Folio.Describe's list from x, y. Returns the height it took.
+local function LayoutRunes(runes, x, y)
+    for i, rune in ipairs(runes) do
+        local chip = RuneChip(i)
+        local column, line = (i - 1) % CHIPS_PER_LINE, math.floor((i - 1) / CHIPS_PER_LINE)
+        chip:SetPoint("TOPLEFT", x + column * (CHIP + CHIP_GAP), -(y + line * (CHIP + CHIP_GAP)))
+        chip.icon:SetTexture(rune.icon)
+        chip.tip = rune.name
+        if rune.differs then
+            chip.border:SetColorTexture(1, 0.3, 0.3, 1)
+            chip.tip = rune.name .. "\n|cffff4d4d" .. EllesmereUI.Lf("Now: %s", rune.currentName or "?") .. "|r"
+        else
+            chip.border:SetColorTexture(0, 0, 0, 0.6)
+        end
+        chip:Show()
+    end
+    return math.ceil(#runes / CHIPS_PER_LINE) * (CHIP + CHIP_GAP) - CHIP_GAP
+end
+
 local function Rule()
     local t = picker:CreateTexture(nil, "ARTWORK")
     t:SetColorTexture(1, 1, 1, 0.12)
@@ -135,7 +176,7 @@ local function EnsurePicker()
 end
 
 -- One loadout: the title with the place beside it, a line per fact
--- ({ label, value }), Not now and the button that swaps. Returns the window's height.
+-- ({ label, value } or { label, icons }), Not now and the button that swaps. Returns the window's height.
 local function LayoutFacts(f, opts)
     f._title:ClearAllPoints()
     f._title:SetPoint("TOPLEFT", PAD, -PAD)
@@ -152,11 +193,12 @@ local function LayoutFacts(f, opts)
         local row = Fact(i)
         row.label:SetText(fact.label)
         row.value:SetText(fact.value or "")
-        row.label:SetPoint("TOPLEFT", PAD, -(y + 2))
+        row.label:SetPoint("TOPLEFT", PAD, -(y + (fact.icons and 4 or 2)))
         row.value:SetPoint("TOPLEFT", PAD + FACT_W, -y)
         row.label:Show()
         row.value:Show()
-        y = y + math.max(row.value:GetStringHeight(), 14) + 8
+        local h = fact.icons and LayoutRunes(fact.icons, PAD + FACT_W, y) or math.max(row.value:GetStringHeight(), 14)
+        y = y + h + 8
     end
     for i = #opts.facts + 1, #factRows do
         factRows[i].label:Hide()
@@ -214,6 +256,7 @@ function P.Show(opts)
     local f = EnsurePicker()
     f._title:SetText(opts.title or "")
     f._sub:SetText(opts.subtitle or "")
+    for i = 1, #runeChips do runeChips[i]:Hide() end
     local lines = opts.facts ~= nil
     f._go:SetShown(lines)
     f._rules[1]:SetShown(lines)

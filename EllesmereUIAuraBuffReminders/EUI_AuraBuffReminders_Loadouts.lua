@@ -1816,7 +1816,12 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, run
     if name then facts[#facts + 1] = { label = EllesmereUI.L("Loadout"), value = name } end
     local gear = lo and lo.gear or setName
     if gear then facts[#facts + 1] = { label = EllesmereUI.L("Gear Set"), value = gear } end
-    if runes then facts[#facts + 1] = { label = EllesmereUI.L("Runes"), value = EllesmereUI.L("Omnium Folio") } end
+    if type(runes) == "table" and next(runes) then
+        -- A locked Folio can't describe them.
+        local list = ns.Folio.ConfigID() and ns.Folio.Describe(runes) or NO_ENTRIES
+        facts[#facts + 1] = { label = EllesmereUI.L("Runes"), icons = #list > 0 and list or nil,
+            value = #list == 0 and EllesmereUI.L("Omnium Folio") or nil }
+    end
     -- Combat closes the window or keeps it from opening, so we ask again
     -- afterwards if you are still here.
     local key = BuildAutoInstanceKey(GetCurrentInstanceContext())
@@ -2292,7 +2297,7 @@ function Switch.Enter(ctx, setName, talentStored, confirmed, pickedHere)
             if key ~= BuildAutoInstanceKey(GetCurrentInstanceContext()) then return end
             Runes.loadedID = lo.id
             API.SwitchToTalentLoadout(pickSpec, talentID, loGear, loRunes)
-        end, SpecName(pickSpec), loRunes ~= nil, lo)
+        end, SpecName(pickSpec), loRunes, lo)
     end
     return action, setName, talentStored, runes, lo
 end
@@ -2356,7 +2361,7 @@ CheckAndSwap = function(gearOnly, confirmed)
     if not confirmed and (pickedHere or Gen("askBeforeSwap")) then
         local gearAsk = setName and not gearAfterSwitch and GearNeedsSwap(setName) and setName or nil
         local talentAsk = TalentNeedsSwap(talentStored) and talentStored or nil
-        local runesAsk = Runes.Differ(placeRunes)
+        local runesAsk = Runes.Differ(placeRunes) and placeRunes or nil
         -- Retail already has its answer from Switch.Enter.
         local mode = action or Rules.RecheckMode({ differs = (gearAsk or talentAsk) ~= nil,
             playerPickedHere = pickedHere, askBeforeSwap = Gen("askBeforeSwap") })
@@ -3141,7 +3146,7 @@ function Switch.PreviewPlace(kind, step)
     end
     ShowSwapPrompt(Switch.PreviewWhere(kind), gear, talent, function()
         Print(EllesmereUI.L("Preview: would swap now."))
-    end, specName, nil, lo, step)
+    end, specName, lo and lo.runes, lo, step)
 end
 
 -- Steps through every kind of place. Picking the row or Not now goes on to
@@ -3176,7 +3181,7 @@ function Switch.PreviewSwap()
     end
     ShowSwapPrompt(where, gear, talent, function()
         Print(EllesmereUI.L("Preview: would swap now."))
-    end, specName, nil, lo, { tag = " (" .. EllesmereUI.L("preview") .. ")" })
+    end, specName, lo and lo.runes, lo, { tag = " (" .. EllesmereUI.L("preview") .. ")" })
 end
 
 SlashCmdList.EUILOADOUTMANAGER = function(msg)
