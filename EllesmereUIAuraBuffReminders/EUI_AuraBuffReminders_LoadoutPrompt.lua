@@ -2,8 +2,8 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 -------------------------------------------------------------------------------
 --  EUI_AuraBuffReminders_LoadoutPrompt.lua  --  Loadout Manager prompt
 --  The window that asks before a swap, on entry anywhere. A raid whose
---  bosses need different loadouts lists each as a row to click. Every other
---  place has one loadout, shown as a line per part (spec, loadout, gear set, runes)
+--  bosses need different loadouts gets a table, a row to click for each.
+--  Every other place has one loadout, shown as a line per part (spec, loadout, gear set, runes)
 --  above Not now and a Swap button. Both clients.
 --  EUI_AuraBuffReminders_Loadouts.lua decides when to ask.
 -------------------------------------------------------------------------------
@@ -11,11 +11,22 @@ local _, ns = ...
 local P = {}
 ns.LoadoutPrompt = P
 
-local PICKER_W, PAD, GAP = 360, 16, 8
+local PICKER_W, PAD = 360, 16
 local FACT_W = 90 -- the labels' column
-local CHIP, CHIP_GAP = 20, 4
-local CHIPS_PER_LINE = math.floor((PICKER_W - PAD * 2 - FACT_W + CHIP_GAP) / (CHIP + CHIP_GAP))
-local picker, pickerOpts, pickerRows, factRows, runeChips = nil, nil, {}, {}, {}
+local TABLE_W, CELL_PAD, ICON = 720, 8, 26
+local COLUMNS = {
+    { key = "name", w = 190 },
+    { key = "bosses", w = 138 },
+    { key = "talents", w = 106 },
+    { key = "gear", w = 106 },
+    { key = "runes", w = 148 },
+}
+local function ChipStyle(size, gap, width)
+    return { size = size, step = size + gap, gap = gap, perLine = math.floor((width + gap) / (size + gap)) }
+end
+local FACT_CHIPS = ChipStyle(20, 4, PICKER_W - PAD * 2 - FACT_W)
+local ROW_CHIPS = ChipStyle(16, 3, COLUMNS[#COLUMNS].w - CELL_PAD * 2)
+local picker, pickerOpts, tableRows, factRows, runeChips = nil, nil, {}, {}, {}
 
 local function Font(parent, size, r, g, b, a)
     local fs = parent:CreateFontString(nil, "OVERLAY")
@@ -35,35 +46,73 @@ local function Close(why)
     if why and opts and opts.onDismiss then opts.onDismiss(why) end
 end
 
+local CUT_OFF = { "_name", "_talents", "_gear" }
+
+local function RowEnter(row)
+    row._hover:Show()
+end
+
+local function RowLeave(row)
+    row._hover:Hide()
+    EllesmereUI.HideWidgetTooltip()
+end
+
+local function Cell(row, size, shade, x, w)
+    local fs = Font(row, size, shade, shade, shade)
+    fs:SetPoint("LEFT", x, 0)
+    fs:SetWidth(w)
+    fs:SetJustifyH("LEFT")
+    return fs
+end
+
 local function Row(i)
-    local row = pickerRows[i]
+    local row = tableRows[i]
     if row then return row end
-    row = CreateFrame("Button", nil, picker)
-    row:SetWidth(PICKER_W - PAD * 2)
-    row._bg = row:CreateTexture(nil, "BACKGROUND")
-    row._bg:SetAllPoints()
-    row._bg:SetColorTexture(0, 0, 0, 0.5)
-    row._brd = EllesmereUI.MakeRoundedBorder(row, 1, 1, 1, 0.25, row._bg)
-    row._label = Font(row, 13, 1, 1, 1)
-    row._label:SetPoint("TOPLEFT", 10, -8)
-    row._label:SetPoint("TOPRIGHT", -10, -8)
-    row._label:SetJustifyH("LEFT")
-    row._detail = Font(row, 11, 0.75, 0.75, 0.75)
-    row._detail:SetPoint("TOPLEFT", row._label, "BOTTOMLEFT", 0, -4)
-    row._detail:SetPoint("TOPRIGHT", row._label, "BOTTOMRIGHT", 0, -4)
-    row._detail:SetJustifyH("LEFT")
-    row._detail:SetSpacing(2)
+    row = CreateFrame("Button", nil, picker._table)
+    row._hover = row:CreateTexture(nil, "BACKGROUND")
+    row._hover:SetPoint("TOPLEFT", 1, -1)
+    row._hover:SetPoint("BOTTOMRIGHT", -1, 1)
+    row._line = row:CreateTexture(nil, "ARTWORK")
+    row._line:SetColorTexture(1, 1, 1, 0.12)
+    row._line:SetHeight(1)
+    row._line:SetPoint("TOPLEFT")
+    row._line:SetPoint("TOPRIGHT")
+    row._icon = row:CreateTexture(nil, "ARTWORK")
+    row._icon:SetSize(ICON, ICON)
+    row._icon:SetPoint("LEFT", CELL_PAD, 0)
+    row._icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    local x = 0
+    for _, column in ipairs(COLUMNS) do
+        local w = column.w - CELL_PAD * 2
+        if column.key == "name" then
+            row._name = Cell(row, 13, 1, 0, w - ICON - CELL_PAD)
+            row._spec = Cell(row, 11, 0.75, 0, w - ICON - CELL_PAD)
+            row._spec:ClearAllPoints()
+            row._spec:SetPoint("TOPLEFT", row._name, "BOTTOMLEFT", 0, -3)
+        else
+            row["_" .. column.key] = Cell(row, 12, 0.9, x + CELL_PAD, w)
+        end
+        x = x + column.w
+    end
+    row._bosses:SetSpacing(2)
+    for _, key in ipairs(CUT_OFF) do row[key]:SetWordWrap(false) end
+    row._spec:SetWordWrap(false)
     row:SetScript("OnEnter", function(self)
-        local r, g, b = EllesmereUI.GetAccentColor()
-        self._brd:SetColor(r, g, b, 1)
+        RowEnter(self)
+        local full = {}
+        for _, key in ipairs(CUT_OFF) do
+            if self[key]:IsTruncated() then full[#full + 1] = self[key]._full end
+        end
+        if #full > 0 then EllesmereUI.ShowWidgetTooltip(self, table.concat(full, "\n")) end
     end)
-    row:SetScript("OnLeave", function(self) self._brd:SetColor(1, 1, 1, 0.25) end)
+    row:SetScript("OnLeave", RowLeave)
     row:SetScript("OnClick", function(self)
         local opts, index = pickerOpts, self._index
+        RowLeave(self)
         Close(nil)
         if opts and opts.onPick then opts.onPick(index) end
     end)
-    pickerRows[i] = row
+    tableRows[i] = row
     return row
 end
 
@@ -85,7 +134,7 @@ local function RuneChip(i)
     if chip then return chip end
     chip = CreateFrame("Frame", nil, picker)
     chip._runeChip = true
-    chip:SetSize(CHIP, CHIP)
+    chip:SetFrameLevel(picker:GetFrameLevel() + 10) -- above the table's rows
     chip.border = chip:CreateTexture(nil, "BACKGROUND")
     chip.border:SetPoint("TOPLEFT", -1, 1)
     chip.border:SetPoint("BOTTOMRIGHT", 1, -1)
@@ -93,18 +142,31 @@ local function RuneChip(i)
     chip.icon:SetAllPoints()
     chip.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     chip:EnableMouse(true)
-    chip:SetScript("OnEnter", function(self) EllesmereUI.ShowWidgetTooltip(self, self.tip) end)
-    chip:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
+    chip:SetMouseClickEnabled(false) -- a click picks the row underneath
+    chip:SetScript("OnEnter", function(self)
+        if self.row then RowEnter(self.row) end
+        EllesmereUI.ShowWidgetTooltip(self, self.tip)
+    end)
+    chip:SetScript("OnLeave", function(self)
+        if self.row then RowLeave(self.row) else EllesmereUI.HideWidgetTooltip() end
+    end)
     runeChips[i] = chip
     return chip
 end
 
--- Lays out Folio.Describe's list from x, y. Returns the height it took.
-local function LayoutRunes(runes, x, y)
+local function RunesHeight(runes, style)
+    return math.ceil(#runes / style.perLine) * style.step - style.gap
+end
+
+-- Lays out Folio.Describe's list from x, y. used is how many icons this
+-- window already shows, and row the table row they sit on.
+local function LayoutRunes(runes, x, y, style, used, row)
     for i, rune in ipairs(runes) do
-        local chip = RuneChip(i)
-        local column, line = (i - 1) % CHIPS_PER_LINE, math.floor((i - 1) / CHIPS_PER_LINE)
-        chip:SetPoint("TOPLEFT", x + column * (CHIP + CHIP_GAP), -(y + line * (CHIP + CHIP_GAP)))
+        local chip = RuneChip(used + i)
+        local column, line = (i - 1) % style.perLine, math.floor((i - 1) / style.perLine)
+        chip.row = row
+        chip:SetSize(style.size, style.size)
+        chip:SetPoint("TOPLEFT", x + column * style.step, -(y + line * style.step))
         chip.icon:SetTexture(rune.icon)
         chip.tip = rune.name
         if rune.differs then
@@ -115,7 +177,6 @@ local function LayoutRunes(runes, x, y)
         end
         chip:Show()
     end
-    return math.ceil(#runes / CHIPS_PER_LINE) * (CHIP + CHIP_GAP) - CHIP_GAP
 end
 
 local function Rule()
@@ -140,10 +201,10 @@ local function EnsurePicker()
     EllesmereUI.MakeRoundedBorder(picker, 1, 1, 1, 0.15, bg)
 
     picker._title = Font(picker, 16, 1, 1, 1)
-    picker._title:SetPoint("TOP", 0, -PAD)
+    picker._title:SetPoint("TOPLEFT", PAD, -PAD)
+    picker._title:SetJustifyH("LEFT")
     picker._sub = Font(picker, 12, 0.75, 0.75, 0.75)
-    picker._sub:SetPoint("TOP", picker._title, "BOTTOM", 0, -6)
-    picker._sub:SetWidth(PICKER_W - PAD * 2)
+    picker._sub:SetJustifyH("RIGHT")
 
     picker._later = EllesmereUI.MakePopupButton(picker, "BOTTOM", picker, "BOTTOM", 0, 13,
         1, 1, 1, 0.7,  1, 1, 1, 0.9,  1, 1, 1, 0.5,  1, 1, 1, 0.6)
@@ -175,17 +236,18 @@ local function EnsurePicker()
     return picker
 end
 
--- One loadout: the title with the place beside it, a line per fact
--- ({ label, value } or { label, icons }), Not now and the button that swaps. Returns the window's height.
+-- The title with the place beside it. Returns where the rest starts.
+local function LayoutHeader(f, width)
+    f:SetWidth(width)
+    f._sub:SetPoint("BOTTOMRIGHT", f._title, "BOTTOMLEFT", width - PAD * 2, 0)
+    f._sub:SetWidth(width - PAD * 2 - f._title:GetStringWidth() - 12)
+    return PAD + f._title:GetStringHeight() + 10
+end
+
+-- One loadout: a line per fact ({ label, value } or { label, icons }), Not
+-- now and the button that swaps. Returns the window's height.
 local function LayoutFacts(f, opts)
-    f._title:ClearAllPoints()
-    f._title:SetPoint("TOPLEFT", PAD, -PAD)
-    f._title:SetJustifyH("LEFT")
-    f._sub:ClearAllPoints()
-    f._sub:SetPoint("BOTTOMRIGHT", f._title, "BOTTOMLEFT", PICKER_W - PAD * 2, 0)
-    f._sub:SetWidth(PICKER_W - PAD * 2 - f._title:GetStringWidth() - 12)
-    f._sub:SetJustifyH("RIGHT")
-    local y = PAD + f._title:GetStringHeight() + 10
+    local y = LayoutHeader(f, PICKER_W)
     f._rules[1]:SetPoint("TOPLEFT", PAD, -y)
     f._rules[1]:SetPoint("TOPRIGHT", -PAD, -y)
     y = y + 10
@@ -197,7 +259,13 @@ local function LayoutFacts(f, opts)
         row.value:SetPoint("TOPLEFT", PAD + FACT_W, -y)
         row.label:Show()
         row.value:Show()
-        local h = fact.icons and LayoutRunes(fact.icons, PAD + FACT_W, y) or math.max(row.value:GetStringHeight(), 14)
+        local h
+        if fact.icons then
+            LayoutRunes(fact.icons, PAD + FACT_W, y, FACT_CHIPS, 0)
+            h = RunesHeight(fact.icons, FACT_CHIPS)
+        else
+            h = math.max(row.value:GetStringHeight(), 14)
+        end
         y = y + h + 8
     end
     for i = #opts.facts + 1, #factRows do
@@ -212,42 +280,92 @@ local function LayoutFacts(f, opts)
     return y + 14 + 27 + 13
 end
 
--- Each choice has label, detail and current. Returns the window's height.
+local function EnsureTable(f)
+    if f._table then return f._table end
+    local t = CreateFrame("Frame", nil, f)
+    t:SetWidth(TABLE_W - PAD * 2)
+    local bg = t:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0, 0, 0, 0.5)
+    EllesmereUI.MakeRoundedBorder(t, 1, 1, 1, 0.25, bg)
+    local captions = { EllesmereUI.L("Loadout"), EllesmereUI.L("Bosses"), EllesmereUI.L("Talents"),
+        EllesmereUI.L("Gear Set"), EllesmereUI.L("Runes") }
+    local x = 0
+    for i, column in ipairs(COLUMNS) do
+        local caption = Font(t, 11, 0.66, 0.66, 0.68)
+        caption:SetPoint("TOPLEFT", x + CELL_PAD, -7)
+        caption:SetText(captions[i])
+        x = x + column.w
+    end
+    f._table = t
+    return t
+end
+
+-- Names that can be cut off keep the full text for the tooltip.
+local function SetCell(fs, text)
+    fs._full = text
+    fs:SetText(text or "|cff808080-|r")
+end
+
+-- Fills one row and returns its height.
+local function FillRow(row, c)
+    local spec = c.spec or ""
+    if c.current then
+        spec = (spec ~= "" and spec .. " " or "") .. "|cff999999(" .. EllesmereUI.L("current") .. ")|r"
+    end
+    row._icon:SetShown(c.icon ~= nil)
+    if c.icon then row._icon:SetTexture(c.icon) end
+    SetCell(row._name, c.name or "?")
+    row._name:SetPoint("LEFT", CELL_PAD * 2 + ICON, spec ~= "" and 7 or 0)
+    row._spec:SetText(spec)
+    SetCell(row._talents, c.talents)
+    SetCell(row._gear, c.gear)
+    row._bosses:SetText(c.bosses or "")
+    row._runes:SetText(c.runes and "" or c.runesText or "|cff808080-|r")
+    local runesH = c.runes and RunesHeight(c.runes, ROW_CHIPS) or row._runes:GetStringHeight()
+    return math.max(ICON, row._bosses:GetStringHeight(), runesH) + 16
+end
+
+-- A row per choice. Each has name, bosses and, where the loadout has them,
+-- spec, icon, talents, gear, runes (Folio.Describe's list) or runesText,
+-- and current. Returns the window's height.
 local function LayoutChoices(f, opts)
-    f._title:ClearAllPoints()
-    f._title:SetPoint("TOP", 0, -PAD)
-    f._title:SetJustifyH("CENTER")
-    f._sub:ClearAllPoints()
-    f._sub:SetPoint("TOP", f._title, "BOTTOM", 0, -6)
-    f._sub:SetWidth(PICKER_W - PAD * 2)
-    f._sub:SetJustifyH("CENTER")
     for i = 1, #factRows do
         factRows[i].label:Hide()
         factRows[i].value:Hide()
     end
-    local y = PAD + f._title:GetStringHeight() + 6 + f._sub:GetStringHeight() + 14
+    local top = LayoutHeader(f, TABLE_W)
+    local t = EnsureTable(f)
+    t:SetPoint("TOPLEFT", PAD, -top)
+    local r, g, b = EllesmereUI.GetAccentColor()
+    local runesX = TABLE_W - PAD - COLUMNS[#COLUMNS].w + CELL_PAD
+    local y, used = 26, 0
     for i, c in ipairs(opts.choices) do
         local row = Row(i)
         row._index = i
-        local label = c.label or "?"
-        if c.current then label = label .. "  |cff999999(" .. EllesmereUI.L("current") .. ")|r" end
-        row._label:SetText(label)
-        row._detail:SetText(c.detail or "")
-        local h = 8 + row._label:GetStringHeight() + 4 + row._detail:GetStringHeight() + 8
+        row._hover:SetColorTexture(r, g, b, 0.25)
+        row._hover:Hide()
+        local h = FillRow(row, c)
         row:SetHeight(h)
-        row:ClearAllPoints()
-        row:SetPoint("TOP", f, "TOP", 0, -y)
+        row:SetPoint("TOPLEFT", 0, -y)
+        row:SetPoint("TOPRIGHT", 0, -y)
         row:Show()
-        y = y + h + GAP
+        if c.runes then
+            LayoutRunes(c.runes, runesX, top + y + math.floor((h - RunesHeight(c.runes, ROW_CHIPS)) / 2), ROW_CHIPS, used, row)
+            used = used + #c.runes
+        end
+        y = y + h
     end
-    for i = #opts.choices + 1, #pickerRows do pickerRows[i]:Hide() end
+    for i = #opts.choices + 1, #tableRows do tableRows[i]:Hide() end
+    t:SetHeight(y)
+    t:Show()
     f._later:ClearAllPoints()
     f._later:SetPoint("BOTTOM", f, "BOTTOM", 0, 13)
-    return y + 6 + 27 + 13
+    return top + y + 14 + 27 + 13
 end
 
 -- opts has title, subtitle, onPick(i), onDismiss(why), and either facts and
--- confirmText (one loadout) or choices (a row each). A newer call replaces
+-- confirmText (one loadout) or choices (a table). A newer call replaces
 -- an open one without a callback. Returns the handle Close takes, or false
 -- in combat.
 function P.Show(opts)
@@ -262,7 +380,8 @@ function P.Show(opts)
     f._rules[1]:SetShown(lines)
     f._rules[2]:SetShown(lines)
     if lines then
-        for i = 1, #pickerRows do pickerRows[i]:Hide() end
+        for i = 1, #tableRows do tableRows[i]:Hide() end
+        if f._table then f._table:Hide() end
         f:SetHeight(LayoutFacts(f, opts))
     else
         f:SetHeight(LayoutChoices(f, opts))

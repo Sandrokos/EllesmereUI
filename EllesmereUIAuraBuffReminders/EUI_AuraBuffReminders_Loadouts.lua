@@ -1818,6 +1818,21 @@ end
 
 local QueueAutoCheck -- forward, defined below
 
+function Switch.SpecIcon(specID)
+    for _, s in ipairs(GetSpecList()) do
+        if s.id == specID then return s.icon end
+    end
+end
+
+-- Saved runes as the prompt shows them: their icons, or a plain name when a
+-- locked Folio can't describe them. Nothing when none are saved.
+function Runes.ForPrompt(saved)
+    if type(saved) ~= "table" or not next(saved) then return nil end
+    local list = ns.Folio.ConfigID() and ns.Folio.Describe(saved) or NO_ENTRIES
+    if #list > 0 then return list end
+    return nil, EllesmereUI.L("Omnium Folio")
+end
+
 -- Asks before a swap: a line each for the spec, the loadout, its gear set
 -- and runes, then Not now and Swap. Swap runs onYes, which checks you are
 -- still where you were asked. Not now or Escape skips the swap until the
@@ -1834,22 +1849,16 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes, toSpec, runes
     local loSpec = lo and lo.talent and tonumber(lo.talent.specID)
     local spec = toSpec or loSpec
     if spec then
-        local value = SpecName(spec)
-        for _, s in ipairs(GetSpecList()) do
-            if s.id == spec and s.icon then value = ("|T%s:16:16:0:0:64:64:5:59:5:59|t %s"):format(s.icon, value) end
-        end
+        local value, icon = SpecName(spec), Switch.SpecIcon(spec)
+        if icon then value = ("|T%s:16:16:0:0:64:64:5:59:5:59|t %s"):format(icon, value) end
         facts[1] = { label = EllesmereUI.L("Spec"), value = value }
     end
     local name = lo and lo.name or (talentStored and TalentDisplayName(talentStored))
     if name then facts[#facts + 1] = { label = EllesmereUI.L("Loadout"), value = name } end
     local gear = lo and lo.gear or setName
     if gear then facts[#facts + 1] = { label = EllesmereUI.L("Gear Set"), value = gear } end
-    if type(runes) == "table" and next(runes) then
-        -- A locked Folio can't describe them.
-        local list = ns.Folio.ConfigID() and ns.Folio.Describe(runes) or NO_ENTRIES
-        facts[#facts + 1] = { label = EllesmereUI.L("Runes"), icons = #list > 0 and list or nil,
-            value = #list == 0 and EllesmereUI.L("Omnium Folio") or nil }
-    end
+    local icons, text = Runes.ForPrompt(runes)
+    if icons or text then facts[#facts + 1] = { label = EllesmereUI.L("Runes"), icons = icons, value = text } end
     -- Combat closes the window or keeps it from opening, so we ask again
     -- afterwards if you are still here.
     local key = BuildAutoInstanceKey(GetCurrentInstanceContext())
@@ -2158,15 +2167,6 @@ local function HasBossLoadouts(instanceID)
     return false
 end
 
--- Another spec's talents carry that spec's name.
-local function LoadoutLabel(lo)
-    local talent = lo.talent and TalentDisplayName(lo.talent)
-    local spec = lo.talent and tonumber(lo.talent.specID)
-    if talent and spec and spec ~= GetCurrentSpecID() then talent = talent .. " (" .. SpecName(spec) .. ")" end
-    if lo.gear and talent then return lo.gear .. "  +  " .. talent end
-    return lo.gear or talent or "?"
-end
-
 -- Each boss needs its own loadout, else the raid's Default.
 function Switch.BossChoices(instanceID, bosses)
     local raidLo = LoadoutFor("raid")
@@ -2179,7 +2179,12 @@ function Switch.PickerRows(choices)
     local rows = {}
     for i, c in ipairs(choices) do
         local lo = c.lo
-        rows[i] = { label = LoadoutLabel(lo), detail = table.concat(c.names, "\n"),
+        local spec = lo.talent and tonumber(lo.talent.specID)
+        local runes, runesText = Runes.ForPrompt(lo.runes)
+        rows[i] = { name = lo.name, bosses = table.concat(c.names, "\n"),
+            spec = SpecName(spec), icon = spec and Switch.SpecIcon(spec),
+            talents = lo.talent and TalentDisplayName(lo.talent), gear = lo.gear,
+            runes = runes, runesText = runesText,
             current = not (gearOn and GearNeedsSwap(lo.gear)) and not (talentOn and TalentNeedsSwap(lo.talent)) }
     end
     return rows
@@ -3201,11 +3206,15 @@ function Switch.PreviewRaid(step)
     local list = instanceID and Switch.PickerRows(Switch.BossChoices(instanceID, RB.Bosses(instanceID))) or {}
     -- The picker only opens with two or more choices.
     if #list < 2 then
+        local spec = GetCurrentSpecID()
+        local specName, icon = SpecName(spec), spec and Switch.SpecIcon(spec)
         list = {
-            { label = EllesmereUI.L("Sample gear") .. "  +  " .. EllesmereUI.L("Sample talents"),
-                detail = EllesmereUI.L("Boss one") .. "\n" .. EllesmereUI.L("Boss two") },
-            { label = EllesmereUI.L("Other gear") .. "  +  " .. EllesmereUI.L("Other talents"),
-                detail = EllesmereUI.L("Boss three"), current = true },
+            { name = EllesmereUI.L("Sample loadout"), spec = specName, icon = icon,
+                talents = EllesmereUI.L("Sample talents"), gear = EllesmereUI.L("Sample gear"),
+                bosses = EllesmereUI.L("Boss one") .. "\n" .. EllesmereUI.L("Boss two") },
+            { name = EllesmereUI.L("Other loadout"), spec = specName, icon = icon,
+                talents = EllesmereUI.L("Other talents"), gear = EllesmereUI.L("Other gear"),
+                bosses = EllesmereUI.L("Boss three"), current = true },
         }
     end
     local shown = ns.LoadoutPrompt.Show({
@@ -3213,7 +3222,7 @@ function Switch.PreviewRaid(step)
         subtitle = instanceID and InstanceName(instanceID) or EllesmereUI.L("Raid"),
         choices = list,
         onPick = function(i)
-            Print(EllesmereUI.Lf("Preview: would load %s.", Hi(list[i].label)))
+            Print(EllesmereUI.Lf("Preview: would load %s.", Hi(list[i].name)))
             if step.done then step.done("pick") end
         end,
         onDismiss = function(why)
