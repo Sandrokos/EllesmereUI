@@ -1832,10 +1832,11 @@ local function ShowSwapPrompt(where, setName, talentStored, onYes, specName, run
     CloseSwapPrompt()
     local facts = {}
     local loSpec = lo and lo.talent and tonumber(lo.talent.specID)
-    if specName then
-        facts[1] = { label = EllesmereUI.L("Spec"), value = EllesmereUI.Lf("%s to %s", SpecName(GetCurrentSpecID()) or "?", specName) }
-    elseif loSpec then
-        facts[1] = { label = EllesmereUI.L("Spec"), value = SpecName(loSpec) }
+    local spec = specName or (loSpec and SpecName(loSpec))
+    if spec then
+        local _, class = UnitClass("player")
+        facts[1] = { label = EllesmereUI.L("Spec"),
+            value = CreateAtlasMarkup("classicon-" .. class:lower(), 16, 16) .. " " .. spec }
     end
     local name = lo and lo.name or (talentStored and TalentDisplayName(talentStored))
     if name then facts[#facts + 1] = { label = EllesmereUI.L("Loadout"), value = name } end
